@@ -39,6 +39,10 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         language = Get-TwDefaultLanguage (Get-UICulture).Name
         targetDrive = Get-TwTargetDrive $script:TwVolumes ''
         logDir = 'logs'
+        wizardCompleted = $false
+        activePreset = ''
+        addonPresets = @()
+        customTweaks = @()
     }
     # Keep the manifest with the settings even when the next launch is elevated.
     $root = $script:TwRoot
@@ -58,6 +62,18 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             # Never use a relative traversal, UNC path or arbitrary absolute path from a downloaded config.
             if ($saved.logDir -is [string] -and $saved.logDir -match '^logs(?:[\\/]([a-z0-9_-]+))*$') {
                 $script:TwSettings.logDir = $saved.logDir
+            }
+            if ($null -ne $saved.wizardCompleted -and $saved.wizardCompleted -is [bool]) {
+                $script:TwSettings.wizardCompleted = $saved.wizardCompleted
+            }
+            if ($saved.activePreset -is [string] -and $saved.activePreset -match '^[a-z0-9_-]+$') {
+                $script:TwSettings.activePreset = $saved.activePreset.ToLowerInvariant()
+            }
+            if ($null -ne $saved.addonPresets) {
+                $script:TwSettings.addonPresets = @($saved.addonPresets | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9_-]+$' } | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
+            }
+            if ($null -ne $saved.customTweaks) {
+                $script:TwSettings.customTweaks = @($saved.customTweaks | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9._-]+$' } | Select-Object -Unique)
             }
         } catch { Write-Warning (Get-TwText 'settings.invalid') }
     }

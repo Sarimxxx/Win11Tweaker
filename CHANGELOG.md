@@ -12,6 +12,9 @@
 - Filter unsupported settings on Windows 10 and 11. Use Windows 10 variants for Start, Aero Shake, recent files, bundled apps and Phone Link. Include the two recorded Windows 10 app selections in batch rollback.
 - Load WPF controls after the first frame and build pages on demand. Run status discovery in the background with one package, task and service query per refresh.
 - Log startup timings and add a read-only startup measurement. Test build eligibility on simulated 19045, 22631 and 26100 systems.
+- Add 10 optimization modes (`app/Presets.ps1`) with Guard/Security filtering, primary + add-on combining, conflict blocking, custom mode persistence and hardware/gaming auto-suggestion.
+- Add a 3-step First-Run Wizard (language, mode cards with suggestion badge, tweak preview and protected batch apply) and place the Modes page first in navigation; show active mode and completion percentage in Overview.
+- Add read-only `-ListPresets` and batch `-Preset` CLI flags, skip admin-only NTFS relocation ACL checks cleanly in `tests/Check.ps1` without elevation, and expand preset/suggestion tests.
 
 ## v1.0.0
 

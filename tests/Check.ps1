@@ -35,16 +35,19 @@ Test-TwLanguage
 foreach ($language in 'en', 'ru') {
     $script:TwSettings.language = $language
     . (Join-Path $app 'Catalog.ps1')
+    . (Join-Path $app 'Presets.ps1')
     . (Join-Path $app 'Cleanup.ps1')
     . (Join-Path $app 'Mover.ps1')
     $errors = @(Test-TwCatalog $script:TwCatalog)
     if ($errors.Count) { throw ($errors -join ', ') }
+    $presetErrors = @(Test-TwPresets $script:TwPresets $script:TwCatalog)
+    if ($presetErrors.Count) { throw ($presetErrors -join ', ') }
     if ($script:TwCleanup.Count -ne 12 -or 'wintemp' -in $script:TwCleanup.Id) { throw 'Cleanup catalog' }
     foreach ($group in @($script:TwCatalog, $script:TwMoves, $script:TwCleanup)) {
         if (@($group | Group-Object { $_.Id } | Where-Object Count -gt 1).Count) { throw "Duplicate IDs $($group.Id -join ',')" }
         if (@($group | Where-Object { -not $_.Name -or -not $_.Desc -or ($_.Danger -and $_.Rec) }).Count) { throw 'Invalid entry' }
     }
-    "PASS $language ($($script:TwCatalog.Count) tweaks, $($script:TwCleanup.Count) cleanup, $($script:TwMoves.Count) moves)"
+    "PASS $language ($($script:TwCatalog.Count) tweaks, $($script:TwPresets.Count) presets, $($script:TwCleanup.Count) cleanup, $($script:TwMoves.Count) moves)"
 }
 
 # Validate the schema independently so malformed fixtures cannot hide a Guard regression.
@@ -309,49 +312,53 @@ public static class TwTestToken {
         if (-not $blocked -or (Test-Path -LiteralPath "$insecure\Users")) { throw 'Inherited relocation root accepted' }
         $target = Join-Path $base 'copy'
         $programs = Join-Path $base 'programs'
-        [void][IO.Directory]::CreateDirectory($programs, $fixtureAcl)
-        $src = Join-Path $programs 'source'
-        [void][IO.Directory]::CreateDirectory("$src\sub")
-        [IO.File]::WriteAllText("$src\sub\one.txt", 'sample')
-        Add-TwFixtureGrant "$src\sub" 'S-1-5-32-545' 'ReadAndExecute'
-        Add-TwFixtureGrant "$src\sub\one.txt" 'S-1-5-11' 'Read'
-        Copy-TwVerifiedFolder $src $target
-        Assert-TwCopyAcl $src $target
-        foreach ($suffix in '', '\sub', '\sub\one.txt') {
-            $original = (Get-TwFixtureRules ($src + $suffix) | Sort-Object) -join '|'
-            $copy = (Get-TwFixtureRules ($target + $suffix) | Sort-Object) -join '|'
-            if (-not $original -or $copy -ne $original) { throw "DACL mismatch $suffix" }
-        }
-        Add-TwFixtureGrant "$target\sub\one.txt" 'S-1-5-11' 'Write'
-        $blocked = $false
-        try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f "$target\sub\one.txt") }
-        if (-not $blocked) { throw 'Writable nested file accepted' }
-        Add-TwFixtureGrant $target 'S-1-5-32-545' 'Modify'
-        $blocked = $false
-        try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $target) }
-        if (-not $blocked) { throw 'Writable destination accepted' }
-        'PASS NTFS relocation ACLs, real robocopy, nested DACL equality and broad-write rejection'
-        & {
-            # Widen the copy after verification, as the manifest is recorded. All paths remain in the fixture.
-            $transaction = @{ Destination = (Join-Path $base 'second'); Saved = $false; Checked = $false }
-            function Get-TwMoveDest { $transaction.Destination }
-            function Get-TwMoveRecords {}
-            function Save-TwMoveManifest($Id, $Src, $Dst, $Add) {
-                $transaction.Saved = $Add
-                if ($Add) { Add-TwFixtureGrant $Dst 'S-1-5-11' 'Modify' }
+        if (Test-TwAdmin) {
+            [void][IO.Directory]::CreateDirectory($programs, $fixtureAcl)
+            $src = Join-Path $programs 'source'
+            [void][IO.Directory]::CreateDirectory("$src\sub")
+            [IO.File]::WriteAllText("$src\sub\one.txt", 'sample')
+            Add-TwFixtureGrant "$src\sub" 'S-1-5-32-545' 'ReadAndExecute'
+            Add-TwFixtureGrant "$src\sub\one.txt" 'S-1-5-11' 'Read'
+            Copy-TwVerifiedFolder $src $target
+            Assert-TwCopyAcl $src $target
+            foreach ($suffix in '', '\sub', '\sub\one.txt') {
+                $original = (Get-TwFixtureRules ($src + $suffix) | Sort-Object) -join '|'
+                $copy = (Get-TwFixtureRules ($target + $suffix) | Sort-Object) -join '|'
+                if (-not $original -or $copy -ne $original) { throw "DACL mismatch $suffix" }
             }
-            function Initialize-TwMoveParent($Root, $Destination, [switch]$VerifyOnly) {
-                if (-not $VerifyOnly -or $Destination -ne $transaction.Destination) { throw 'Unexpected relocation root' }
-                $transaction.Checked = $true
+            Add-TwFixtureGrant "$target\sub\one.txt" 'S-1-5-11' 'Write'
+            $blocked = $false
+            try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f "$target\sub\one.txt") }
+            if (-not $blocked) { throw 'Writable nested file accepted' }
+            Add-TwFixtureGrant $target 'S-1-5-32-545' 'Modify'
+            $blocked = $false
+            try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $target) }
+            if (-not $blocked) { throw 'Writable destination accepted' }
+            'PASS NTFS relocation ACLs, real robocopy, nested DACL equality and broad-write rejection'
+            & {
+                # Widen the copy after verification, as the manifest is recorded. All paths remain in the fixture.
+                $transaction = @{ Destination = (Join-Path $base 'second'); Saved = $false; Checked = $false }
+                function Get-TwMoveDest { $transaction.Destination }
+                function Get-TwMoveRecords {}
+                function Save-TwMoveManifest($Id, $Src, $Dst, $Add) {
+                    $transaction.Saved = $Add
+                    if ($Add) { Add-TwFixtureGrant $Dst 'S-1-5-11' 'Modify' }
+                }
+                function Initialize-TwMoveParent($Root, $Destination, [switch]$VerifyOnly) {
+                    if (-not $VerifyOnly -or $Destination -ne $transaction.Destination) { throw 'Unexpected relocation root' }
+                    $transaction.Checked = $true
+                }
+                $rejected = $false
+                try { Move-TwItem @{ Id = 'fixture'; Src = $src } }
+                catch { $rejected = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $transaction.Destination) }
+                if (-not $rejected -or -not $transaction.Checked -or $transaction.Saved -or
+                    (Test-Path -LiteralPath "$src.tw-bak") -or -not (Test-TwPlainFolder $src) -or
+                    [IO.File]::ReadAllText("$src\sub\one.txt") -ne 'sample') { throw 'Failed pre-junction rollback' }
             }
-            $rejected = $false
-            try { Move-TwItem @{ Id = 'fixture'; Src = $src } }
-            catch { $rejected = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $transaction.Destination) }
-            if (-not $rejected -or -not $transaction.Checked -or $transaction.Saved -or
-                (Test-Path -LiteralPath "$src.tw-bak") -or -not (Test-TwPlainFolder $src) -or
-                [IO.File]::ReadAllText("$src\sub\one.txt") -ne 'sample') { throw 'Failed pre-junction rollback' }
+            'PASS pre-junction ACL change restores the source and clears the manifest'
+        } else {
+            'SKIP NTFS relocation ACLs and pre-junction rollback (requires admin)'
         }
-        'PASS pre-junction ACL change restores the source and clears the manifest'
 
         $clean = Join-Path $base 'cache'
         $outside = Join-Path $base 'cache-sibling'
@@ -467,3 +474,68 @@ if (-not $statusObject.System -or $statusObject.System.Build -ne $sys.Build -or 
     throw 'Status schema or language mismatch'
 }
 "PASS CLI $($statusObject.Language) ($($statusObject.Tweaks.Count) tweaks, $($statusObject.Moves.Count) moves, $($statusObject.Guard.Count) guard)"
+
+# Presets: guard, security exclusion, laptop/work rules, combining, conflicts, auto-suggestion, Lang keys and read-only -ListPresets.
+$catById = @{}
+foreach ($t in $script:TwCatalog) { $catById[$t.Id] = $t }
+$expectedPresets = 'safe', 'universal', 'gaming', 'esports', 'responsive', 'privacy', 'laptop', 'lowend', 'work', 'custom'
+foreach ($pidName in $expectedPresets) {
+    $p = Get-TwPreset $pidName
+    if (-not $p) { throw "Missing preset $pidName" }
+    foreach ($loc in 'ru', 'en') {
+        $script:TwSettings.language = $loc
+        if (-not (Get-TwText $p.Name) -or -not (Get-TwText $p.Desc)) { throw "Preset lang $loc $pidName" }
+    }
+    foreach ($tid in @($p.Tweaks)) {
+        if (-not $catById.ContainsKey($tid)) { throw "Unknown preset tweak $pidName $tid" }
+        if ($catById[$tid].Risk -eq 'Security' -or $catById[$tid].EnableOnly) { throw "Security tweak in $pidName $tid" }
+    }
+}
+if ((Get-TwPreset 'laptop').Tweaks -contains 'perf.power') { throw 'perf.power in laptop' }
+foreach ($tid in 'svc.spooler', 'svc.wsearch', 'app.onedrive', 'app.phonelink') {
+    if ((Get-TwPreset 'work').Tweaks -contains $tid) { throw "Forbidden work tweak $tid" }
+}
+foreach ($tid in (Get-TwPreset 'safe').Tweaks) {
+    if ($catById[$tid].Risk -ne 'Safe') { throw "Non-safe tweak in safe $tid" }
+}
+$cf1 = @(Get-TwPresetConflicts @('laptop', 'esports'))
+$cf2 = @(Get-TwPresetConflicts @('esports', 'laptop'))
+$cf3 = @(Get-TwPresetConflicts @('gaming', 'privacy'))
+if ($cf1.Count -ne 1 -or $cf2.Count -ne 1 -or $cf3.Count -ne 0) { throw 'Preset conflict detection' }
+$merged = Resolve-TwPresetSelection -PresetIds @('gaming', 'privacy') -Catalog $script:TwCatalog -IncludeUnavailable
+if ($merged.Conflicts.Count -ne 0 -or $merged.TweakIds.Count -ne @($merged.TweakIds | Select-Object -Unique).Count) { throw 'Preset merge dedup' }
+# Custom preset must filter out Security and NA tweaks on resolution.
+$savedCustom = @($script:TwSettings.customTweaks)
+$script:TwSettings.customTweaks = @('sec.defender', 'sec.cloud', 'perf.menudelay', 'priv.recall')
+$fakeStates = @{ 'sec.defender' = 'On'; 'sec.cloud' = 'On'; 'perf.menudelay' = 'Off'; 'priv.recall' = 'NA' }
+$customRes = Resolve-TwPresetSelection -PresetIds @('custom') -Catalog $script:TwCatalog -StateMap $fakeStates
+$script:TwSettings.customTweaks = $savedCustom
+if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudelay') { throw 'Custom security/NA filter' }
+'PASS presets schema, Guard, security exclusion, laptop/work rules, merge and conflicts'
+
+foreach ($loc in 'ru', 'en') {
+    $script:TwSettings.language = $loc
+    $sLaptop = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'Laptop'; RamGB = 16; SystemDisk = 'SSD'; GpuVendors = @('Intel'); HybridGpu = $false; Gpu = 'Intel Iris Xe' }) -GamingApps @()
+    if ($sLaptop.PresetId -ne 'laptop' -or -not $sLaptop.Reason -or $sLaptop.Warning) { throw "Suggest laptop $loc" }
+    $sLaptopGpu = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'Laptop'; RamGB = 16; SystemDisk = 'SSD'; GpuVendors = @('Intel', 'NVIDIA'); HybridGpu = $true; Gpu = 'Intel UHD + NVIDIA RTX' }) -GamingApps @()
+    if ($sLaptopGpu.PresetId -ne 'gaming' -or -not $sLaptopGpu.Reason -or -not $sLaptopGpu.Warning) { throw "Suggest laptop dGPU $loc" }
+    $sLow = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'PC'; RamGB = 8; SystemDisk = 'HDD'; GpuVendors = @('Intel'); HybridGpu = $false; Gpu = 'Intel UHD' }) -GamingApps @('Steam')
+    if ($sLow.PresetId -ne 'lowend' -or -not $sLow.Reason) { throw "Suggest 8GB HDD $loc" }
+    $sGaming = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'PC'; RamGB = 32; SystemDisk = 'SSD'; GpuVendors = @('NVIDIA'); HybridGpu = $false; Gpu = 'NVIDIA RTX' }) -GamingApps @('Steam', 'FACEIT')
+    if ($sGaming.PresetId -ne 'gaming' -or -not $sGaming.Reason.Contains('Steam')) { throw "Suggest gaming PC $loc" }
+    $sUniv = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'PC'; RamGB = 16; SystemDisk = 'SSD'; GpuVendors = @('Intel'); HybridGpu = $false; Gpu = 'Intel UHD' }) -GamingApps @()
+    if ($sUniv.PresetId -ne 'universal' -or -not $sUniv.Reason) { throw "Suggest universal $loc" }
+}
+'PASS preset auto-suggestion on laptop, laptop dGPU, 8 GB HDD, gaming PC and universal (ru, en)'
+
+$settingsPath = Join-Path $root 'config\settings.json'
+$beforeExists = Test-Path -LiteralPath $settingsPath
+$beforeHash = if ($beforeExists) { (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash } else { '' }
+$presetJson = & (Join-Path $app 'Tweaker.ps1') -ListPresets -Json -Language en
+if ($LASTEXITCODE -ne 0) { throw 'ListPresets failed' }
+$presetList = @($presetJson | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ })
+if ($presetList.Count -ne 10 -or -not ($presetList | Where-Object { $_.Id -eq 'gaming' })) { throw 'ListPresets schema' }
+$afterExists = Test-Path -LiteralPath $settingsPath
+$afterHash = if ($afterExists) { (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash } else { '' }
+if ($beforeExists -ne $afterExists -or $beforeHash -ne $afterHash) { throw 'ListPresets modified settings.json' }
+"PASS CLI -ListPresets read-only ($($presetList.Count) presets, settings untouched)"
