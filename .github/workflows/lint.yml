@@ -19,21 +19,39 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Parse all PowerShell sources on Windows PowerShell 5.1
+        run: |
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.ToString(2) -ne '5.1') {
+            throw 'Windows PowerShell 5.1 required'
+          }
+          foreach ($file in Get-ChildItem -LiteralPath app,tests,tools -Recurse -Filter '*.ps1' -File) {
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw "$($file.Name) $($errors | Out-String)" }
+          }
       - name: Check source files and translations
         run: python -I -B tests/check.py
-      - name: Parse scripts and check Guard in Windows PowerShell 5.1
+      - name: Reject PSScriptAnalyzer errors
         run: |
-          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Windows PowerShell required' }
-          & .\tests\Check.ps1
-      - name: Check for PSScriptAnalyzer errors
-        run: |
-          Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
-          $issues = @(Invoke-ScriptAnalyzer -Path .\app -Recurse -Severity Error -ErrorAction Stop)
+          $version = '1.24.0'
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion $version -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
+          Import-Module PSScriptAnalyzer -RequiredVersion $version -ErrorAction Stop
+          $issues = @(foreach ($dir in 'app','tests','tools') {
+            Invoke-ScriptAnalyzer -Path $dir -Recurse -Severity Error -ErrorAction Stop
+          })
           if ($issues.Count) {
             $issues | Format-Table ScriptName, Line, RuleName, Message -Wrap
             throw 'PSScriptAnalyzer reported errors'
           }
-      - name: Run read-only self-test without requesting elevation
+      - name: Run catalog, GUI and release fixtures
+        run: powershell.exe -NoProfile -File tests\Check.ps1
+      - name: Run read-only WPF self-test
+        run: powershell.exe -NoProfile -STA -File app\Tweaker.ps1 -SelfTest
+      - name: Build and verify the default ZIP
         run: |
-          powershell.exe -NoProfile -NonInteractive -STA -Command "& '.\app\Tweaker.ps1' -SelfTest"
-          if ($LASTEXITCODE -ne 0) { throw 'Self-test failed' }
+          & .\tools\Build-Release.ps1
+          $zip = Get-Item -Path .\dist\*.zip
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+          if ((Get-Content -LiteralPath .\dist\SHA256SUMS.txt -Raw).Trim() -cne "$actual  $($zip.Name)") {
+            throw 'SHA256 mismatch'
+          }

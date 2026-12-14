@@ -13,7 +13,6 @@ param(
     [ValidateSet('ru', 'en', 'kk')][string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
 )
 
-$script:StartupWatch = [Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference = 'Continue'
 $AppDir = $PSScriptRoot
 if ($VisibleStartup) { $MeasureStartup = $true }
@@ -22,6 +21,21 @@ $readOnly = [bool]($DriftCheck -or $NotifyDrift -or $WhatIf -or $Status -or $Sel
 $startGui = -not $args.Count -and -not $changes -and
     ((-not $readOnly) -or ($MeasureStartup -and $SelfTest -and -not $WhatIf -and -not $DriftCheck -and -not $NotifyDrift -and -not $Status -and -not $Json -and -not $ListPresets))
 
+# This path must work even when Core and the language table cannot be loaded.
+function Show-TwStartupError([string]$Message) {
+    try {
+        Add-Type -AssemblyName PresentationFramework -ErrorAction Stop
+        [void][Windows.MessageBox]::Show($Message, 'Win11 Tweaker', 'OK', 'Error')
+    } catch {
+        # A restricted session can reject .NET method calls, including MessageBox.Show.
+        try { $Message -split "`n" | Out-GridView -Title 'Win11 Tweaker' -Wait -ErrorAction Stop }
+        catch { Write-Error $Message -ErrorAction Continue }
+    }
+}
+
+try {
+$ErrorActionPreference = 'Stop'
+$script:StartupWatch = [Diagnostics.Stopwatch]::StartNew()
 # Paint the actual main window before loading any catalogs, translations or discovery code.
 if ($startGui) {
     $null = [Reflection.Assembly]::Load('PresentationFramework, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
@@ -62,6 +76,7 @@ if ($startGui) {
         throw 'Visible startup frame missing'
     }
 }
+$ErrorActionPreference = 'Continue'
 # CLI and the non-timing SelfTest run synchronously. For GUI startup the first
 # refresh reads settings while the UI thread builds the WPF resource dictionary.
 if (-not $startGui) {
@@ -216,7 +231,7 @@ if ($readOnly) {
     if ($ListPresets) { Show-TwPresetList }
     if ($Status) { Show-TwStatus }
     if (-not $SelfTest) { exit 0 }
-    # Both timing modes run the read-only status worker and close after FullState.
+    # Both timing modes run the read-only status worker and close after a second full refresh.
     $script:IsAdmin = $false
     $ErrorActionPreference = 'Stop'
 }
@@ -300,7 +315,6 @@ if ($changes) {
 }
 
 # ================================================================== GUI
-try {
 $script:Queue     = [Collections.Concurrent.ConcurrentQueue[string]]::new()
 $script:Job       = $null
 $script:State     = $null
@@ -587,7 +601,16 @@ function Update-TwState($Startup = $null) {
         if (-not $SelfTest) { Write-TwLog $script:RefreshText }
         if ($initial) {
             Write-TwLog ((Get-TwText 'tools.stateTime') -f $script:StartupWatch.ElapsedMilliseconds)
-            if ($MeasureStartup) { $win.Close(); return }
+            if ($MeasureStartup) {
+                $script:InitialRefreshText = $script:RefreshText
+                $script:RefreshWatch = [Diagnostics.Stopwatch]::StartNew()
+                Update-TwState
+                return
+            }
+        } elseif ($MeasureStartup) {
+            $script:RefreshWatch.Stop()
+            $win.Close()
+            return
         }
         if (-not $SelfTest -and -not $MeasureStartup -and -not $script:WizardShown -and -not $script:TwSettings.wizardCompleted) {
             $script:WizardShown = $true
@@ -2012,7 +2035,9 @@ $script:ThemeMs = $script:StartupWatch.ElapsedMilliseconds
 Initialize-TwLayout
 $script:ControlsMs = $script:StartupWatch.ElapsedMilliseconds
 if ($startGui) {
+    $ErrorActionPreference = 'Stop'
     . "$AppDir\Core.ps1"
+    if (-not $SelfTest) { $ErrorActionPreference = 'Continue' }
     while (-not $startup.Ready -and -not $script:Job.Handle.IsCompleted) {
         if ($script:StartupWatch.Elapsed.TotalSeconds -gt 60) { throw (Get-TwText 'tools.startError') }
         [void]$script:Job.Handle.AsyncWaitHandle.WaitOne(20)
@@ -2238,7 +2263,8 @@ function Connect-TwControls {
 $timer = [Windows.Threading.DispatcherTimer]::new()
 $timer.Interval = [TimeSpan]::FromMilliseconds(50)
 $onTick = {
-    if ($MeasureStartup -and $script:StartupWatch.Elapsed.TotalSeconds -gt 60) {
+    if ($MeasureStartup -and ($script:StartupWatch.Elapsed.TotalSeconds -gt 60 -or
+        $script:RefreshWatch.Elapsed.TotalSeconds -gt 60)) {
         if ($script:Job) {
             $script:Job.PS.Dispose()
             $script:Job.RS.Dispose()
@@ -2297,19 +2323,30 @@ if ($MeasureStartup) {
     if (-not $script:State -or $script:StartupWatch.IsRunning -or $script:State.Tweaks.Count -ne $script:TwCatalog.Count) { throw 'Startup test failed' }
     "ContentRendered $script:RenderedMs ms"
     "Layout $script:LayoutMs ms"
-    $script:RefreshText
+    if (-not $script:RefreshWatch -or $script:RefreshWatch.IsRunning) { throw 'Refresh test failed' }
+    $script:InitialRefreshText
+    "Refresh $($script:RefreshWatch.ElapsedMilliseconds) ms"
     "FullState $($script:StartupWatch.ElapsedMilliseconds) ms ($($script:State.Tweaks.Count) tweaks, $($script:State.Guard.Count) guard)"
     exit 0
 }
 }
 catch {
+    if (-not $startGui -and -not $SelfTest) {
+        Write-Error $_ -ErrorAction Continue
+        exit 1
+    }
     if ($script:Job) {
         $script:Job.PS.Dispose()
         $script:Job.RS.Dispose()
         $script:Job = $null
     }
     if ($win -and -not $script:WindowClosed) { $win.Close() }
-    if (-not $script:TwStrings) { Write-Error $_ -ErrorAction Continue; exit 1 }
+    if (-not $script:TwStrings) {
+        $msg = "Startup failed (LanguageMode: $($ExecutionContext.SessionState.LanguageMode))`n$($_.Exception.Message)"
+        if ($startGui -and -not $SelfTest) { Show-TwStartupError $msg }
+        else { Write-Error $msg -ErrorAction Continue }
+        exit 1
+    }
     if ($SelfTest) {
         Write-Error ("{0} · {1} [{2}]" -f (Get-TwText 'cli.error'), $_.Exception.Message, $_.ScriptStackTrace) -ErrorAction Continue
         exit 1

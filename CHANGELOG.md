@@ -2,14 +2,30 @@
 
 ## Unreleased
 
+No pending changes.
+
+## v2.0.0 — 2026-12-14
+
+### Release and quality
+
+- Expand the catalog to 126 tweaks. Update the Windows 10 matrix and check every ID.
+- Show startup errors and LanguageMode before translation loading in the GUI. Keep CLI failures on the error stream with exit code 1.
+- Read the app and package version from `app/Version.ps1`. Build a runtime-only ZIP and SHA256SUMS.txt. Require explicit opt-in and complete validation for a local donation file.
+- Measure a second full refresh separately from startup. Exercise all 12 repair handlers with mocks.
+- Check app, tools and tests in Windows PowerShell 5.1 CI. Add release fixtures, a dated comparison, contributor and security guidance, and issue and pull request templates.
+
+### Languages, support and startup
+
 - Add a Kazakh translation, kk-* detection, RU/EN/KK selection in the wizard and main window, and CLI -Language kk. Check every translation and format placeholder.
 - Add About with version, MIT license, project principles, credits and links based on config/app.json.
-- Show optional support controls only with valid config/donate.json entries. Mask numbers, validate Luhn and +7 phone numbers and open HTTPS links only on click. Ship placeholders only.
+- Show optional support controls only with valid config/donate.json entries. Mask numbers, validate Luhn and +7 phone numbers and open HTTPS links only on click. Ship placeholders by default.
 - Limit reminders to successful GUI applications, at least 30 days apart, with a lifetime cap of three per settings file. Persist opt-out and keep manual access independent.
 - Recognize the current user's drift task after relocation. Repair its action on enable and protect unrelated tasks. Ignore malformed applied.json with a warning so backups can proceed.
 - Localize CLI preview markers, correct NVIDIA answer ID 5157 and test every custom preview handler, including a missing-handler fixture.
 - Load preferences in the initial refresh worker while WPF builds the layout. Log refresh phases and add -SelfTest -VisibleStartup alongside the hidden -MeasureStartup benchmark.
 - Test support settings with disposable fixtures. Scan tracked files and the Git index for payment numbers.
+
+### Preview, recovery and monitoring
 
 - Remove quality-update deferral from Guard's allowlist. Keep MPO, VRR and Downloads grouping manual-only and document their limits in [Myths](docs/Myths.md).
 - Measure refresh phases with Stopwatch. Use a lightweight first frame and overlap package and task discovery with catalog, hardware and protection checks.
@@ -22,13 +38,17 @@
 - Add an opt-in GitHub release check, disabled by default. Configure owner and repo in config/app.json. Only release metadata is requested, at most once per seven days. No automatic download or installation.
 - Test dry runs, hostile profiles, drift, metrics, snapshot recovery and retention in isolated fixtures. Simulate GitHub and Task Scheduler without network or system changes.
 
+### File safety and performance
+
 - Protect the relocation hierarchy with explicit NTFS permissions. Copy security with robocopy, compare DACLs down to individual files and refuse broad write grants before creating a junction.
 - Remove the shared Windows Temp cleanup option. Check paths and delete by verified file handle while holding parent directories open. Leave empty folders in place.
 - Paint the main WPF window before loading translations, the catalog, page resources or Steam detection. Read packages and scheduled tasks alongside the protection checks.
 - Exercise NTFS permissions, rollback, junctions and stale cleanup entries in isolated test folders.
 
+### Platform support and modes
+
 - Detect Windows edition, architecture, build and hardware once per session. Show them in Overview and include them in JSON status.
-- Add build limits, OS, impact, restart requirements, tags and localized explanations for all 84 tweaks. Validate metadata in Guard before use.
+- Add build limits, OS, impact, restart requirements, tags and localized explanations for the initial 84 tweaks. Validate metadata in Guard before use.
 - Filter unsupported settings on Windows 10 and 11. Use Windows 10 variants for Start, Aero Shake, recent files, bundled apps and Phone Link. Include the two recorded Windows 10 app selections in batch rollback.
 - Load WPF controls after the first frame and build pages on demand. Run status discovery in the background with one package, task and service query per refresh.
 - Log startup timings and add a read-only startup measurement. Test build eligibility on simulated 19045, 22631 and 26100 systems.

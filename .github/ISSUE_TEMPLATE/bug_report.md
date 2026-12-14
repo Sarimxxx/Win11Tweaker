@@ -7,7 +7,9 @@ labels: bug
 
 ## Environment
 
-- Windows 11 edition, version and build (winver)
+If this could expose data or elevate privileges, follow SECURITY.md privately.
+
+- Windows 10 or 11 edition, version and build (winver)
 - Windows PowerShell version ($PSVersionTable.PSVersion)
 - Tweaker release or commit, interface language, and administrator or read-only mode
 - Relevant hardware or drive type, if applicable
@@ -25,4 +27,4 @@ Describe each result. Include the error text and the result of `-SelfTest` if av
 ## Redacted evidence
 
 Remove names, paths, machine identifiers and tokens from screenshots and excerpts.
-Do not attach full logs, registry exports, backups, settings or move manifests.
+Do not attach full logs, registry exports, backups, settings, donation files or move manifests.

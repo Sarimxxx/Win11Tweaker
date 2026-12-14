@@ -14,6 +14,10 @@ FILES = [
     "app/Changes.ps1", "app/Metrics.ps1", "app/Profiles.ps1", "app/History.ps1", "app/Options.ps1",
     "app/Support.ps1", "config/donate.example.json", "app/Refresh.ps1", "app/ToolsUI.ps1", "config/app.json", "docs/Myths.md",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
+    "app/Version.ps1", "tools/Build-Release.ps1", "docs/Windows10.md",
+    "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
+    ".github/ISSUE_TEMPLATE/feature_request.md", ".github/ISSUE_TEMPLATE/tweak_request.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
 ]
 parser = argparse.ArgumentParser()
 parser.add_argument("--normalize", action="store_true", help="Fix only BOM and line endings in listed project files")
@@ -135,9 +139,15 @@ for name in ("Catalog", "Cleanup", "Mover", "Repair"):
     ids = re.findall(r"@\{ Id = '([^']+)'", sources[f"app/{name}.ps1"])
     check(ids and len(ids) == len(set(ids)), "IDs in " + name)
     print(f"PASS {name} ({len(ids)} unique IDs)")
+matrix = re.findall(r"^\| \x60([\w.]+)\x60 \|", data["docs/Windows10.md"], re.M)
+catalog = re.findall(r"@\{ Id = '([^']+)'", sources["app/Catalog.ps1"])
+check(sorted(matrix) == sorted(catalog), "Windows 10 catalog matrix")
+check((ROOT / "docs/screenshot.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+      and "](docs/screenshot.png)" in data["README.md"], "README screenshot")
+print("PASS Windows 10 matrix and screenshot")
 ignored = set(data[".gitignore"].splitlines())
 check({"backups/", "logs/", "history/", "*.w11t.json", "config/moves.json", "config/settings.json", "*.log", "*.tw-bak",
-       "Thumbs.db", "desktop.ini"} <= ignored, "missing exclusions")
+       "Thumbs.db", "desktop.ini", "/dist/", "/config/donate.json"} <= ignored, "missing exclusions")
 for pattern in ("*.ps1", "*.psm1", "*.bat", "*.cmd", "*.xaml", "*.md", "*.cfg", "*.json"):
     check(pattern + " text eol=crlf" in data[".gitattributes"], "missing eol for " + pattern)
 print("PASS Git exclusions and attributes")

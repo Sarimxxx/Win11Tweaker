@@ -22,10 +22,14 @@ function Test-TwCardNumber([string]$Digits) {
 }
 
 function Get-TwDonationMethods {
-    $path = "$script:TwRoot\config\donate.json"
-    if (-not [IO.File]::Exists($path)) { return }
+    param([string]$InputJson)
     try {
-        $raw = [IO.File]::ReadAllText($path)
+        if ($PSBoundParameters.ContainsKey('InputJson')) { $raw = $InputJson }
+        else {
+            $path = "$script:TwRoot\config\donate.json"
+            if (-not [IO.File]::Exists($path)) { return }
+            $raw = [IO.File]::ReadAllText($path)
+        }
         if ($raw -notmatch '^\s*\[') { return }
         $methods = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
         foreach ($m in $methods) {

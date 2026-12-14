@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-$script:TwVersion = '1.0.0'
+. (Join-Path $PSScriptRoot 'Version.ps1')
 
 function Get-TwDriftTaskSpec {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

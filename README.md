@@ -3,18 +3,46 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![PowerShell](https://img.shields.io/badge/Windows_PowerShell-5.1-23568B)
 ![WPF](https://img.shields.io/badge/UI-WPF-5753A3)
-![Languages](https://img.shields.io/badge/languages-EN_%7C_RU-24735C)
+![Languages](https://img.shields.io/badge/languages-EN_%7C_RU_%7C_KK-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
 
-Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 84 tweaks, 12 cleanup categories and 12 relocation options. Availability depends on your PC.
+Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 126 tweaks, 10 modes, 12 cleanup categories, 12 relocation options and 12 repair and diagnostic actions. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
-[Quick start](#quick-start) · [CLI](#command-line) · [Rollback](#rollback) · [По-русски](#по-русски)
+[Quick start](#quick-start) · [Modes](#modes) · [CLI](#command-line) · [Rollback](#rollback) · [Русский](#русский) · [Қазақша](#қазақша)
 
-<!-- Screenshot placeholder. Add a redacted docs/screenshot.png before enabling this image.
-![Win11 Tweaker overview](docs/screenshot.png)
--->
+![Screenshot placeholder showing the four steps for applying a mode](docs/screenshot.png)
+
+## Why Win11 Tweaker
+
+Check what will change, keep a local record, and see which settings change again after an update. A typical session starts with a Results snapshot, a mode preview and a protected batch. After restarting where required, take another snapshot and compare the two under the same workload.
+
+### Почему Win11 Tweaker
+
+Сравнение по документации на **14.12.2026**. Ссылки под таблицей ведут на страницы проектов. Знак **?** означает, что в этих источниках нет достаточного подтверждения. Это не оценка качества или отсутствия функции. Для языков приведены примеры. Версии и набор функций могут меняться.
+
+| Возможность | Win11 Tweaker | WinUtil | Sophia Script | Win11Debloat | O&O ShutUp10++ | Optimizer |
+|---|---|---|---|---|---|---|
+| GUI | WPF | Окно с вкладками | Отдельный Wrapper | Да | Да | Да |
+| Режимы | 10, включая Custom | Minimal, Standard, Advanced | Пресеты Wrapper | Default, импорт настроек | Рекомендуемые настройки | Шаблоны автоматизации |
+| Windows 10 и 11 | Обе, фильтр по сборке | В актуальном руководстве только 11 | Отдельные выпуски | Обе | Обе | Обе |
+| Anti-cheat Guard каталога | Проверяет параметры, службы и задачи | ? | ? | ? | ? | ? |
+| Предпросмотр | Текущее и целевое значение, CLI `-WhatIf` | Просмотр твиков | Выбор функций в Wrapper | Review Changes | Описания и рекомендации | ? |
+| Замер до и после | Шесть системных метрик | ? | ? | ? | ? | ? |
+| Drift-check | При запуске, CLI, опциональная задача | ? | ? | ? | Мониторинг в Premium | ? |
+| Полный откат | Revert all с исключениями, снимки | Undo для большинства твиков | Возврат к стандартным настройкам | Отмена настроек, приложения отдельно | Сброс отдельных настроек | ? |
+| Запуск без дополнительных загрузок | Локальный ZIP | В Quick Start загрузка скрипта | Архив, отдельные функции загружают файлы | Есть запуск из ZIP | Portable | Есть EXE и загрузка приложений |
+| Языки UI | EN, RU, KK | ? | Wrapper EN, DE, RU | EN, RU, DE и другие | EN, RU, FR и другие | 24 по README |
+
+Для отката указан документированный охват. Восстановление всех файлов и исходных значений не подразумевается. Строка о загрузках описывает способы поставки и запуска. Сетевой трафик сторонних программ не измерялся.
+
+- **Win11 Tweaker** — [Guard и откат](app/Core.ps1), [предпросмотр](app/Changes.ps1), [замеры](app/Metrics.ps1), [режимы](app/Presets.ps1), [drift-check](app/Options.ps1).
+- **WinUtil** — [обзор и Undo](https://winutil.christitus.com/), [требования](https://github.com/ChrisTitusTech/winutil/blob/main/docs/src/content/docs/guides/getting-started.mdx), [запуск](https://github.com/ChrisTitusTech/winutil).
+- **Sophia Script** — [модули Windows 10 и 11](https://github.com/farag2/Sophia-Script-for-Windows), [Wrapper](https://github.com/farag2/Sophia-Script-for-Windows/blob/main/Wrapper/README.md).
+- **Win11Debloat** — [установка и отмена](https://github.com/Raphire/Win11Debloat), [Default](https://github.com/Raphire/Win11Debloat/wiki/Default-Settings), [Review Changes](https://github.com/Raphire/Win11Debloat/wiki/Importing-%26-Exporting-Configuration), [переводы](https://github.com/Raphire/Win11Debloat/releases).
+- **O&O ShutUp10++** — [страница производителя под названием O&O ShutUp10](https://www.oo-software.com/en/shutup10), [история версий](https://www.oo-software.com/en/shutup10/changelog).
+- **Optimizer** — [интерфейс, совместимость, языки и шаблоны](https://github.com/hellzerg/optimizer).
 
 ## Requirements
 
@@ -25,10 +53,10 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 ## Quick start
 
-1. Extract the release to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
+1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v2.0.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
 2. Open Windows PowerShell in that folder. Run the two read-only checks below.
 3. Open `Start.bat` and review the Windows UAC prompt. To browse without elevation, run `& .\app\Tweaker.ps1` from a normal Windows PowerShell window.
-4. Review the recommendations. A switch takes effect immediately unless it asks for confirmation. Use **Refresh** to reread the system state.
+4. Select a language and mode in the wizard. Read the preview before confirming. Review each separate cleanup or repair prompt carefully. Use **Refresh** to reread the system state.
 
 ```powershell
 & .\app\Tweaker.ps1 -SelfTest
@@ -37,10 +65,28 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 If Windows marked the files as downloaded, inspect them first. Unblock only the scripts you trust. Respect managed-device policies.
 
+## Modes
+
+| ID | Use it to review |
+|---|---|
+| `safe` | A small set of interface and privacy changes |
+| `universal` | General desktop settings |
+| `gaming`, `esports` | Game settings or a competitive play configuration |
+| `responsive` | Interface responsiveness |
+| `privacy` | Privacy settings and diagnostics |
+| `laptop`, `lowend` | Battery-oriented settings or a lower-resource PC |
+| `work` | A work environment |
+| `custom` | Your saved selection |
+
+The first mode is primary. Additional modes extend the selection. Duplicate IDs merge, unavailable settings are filtered out and conflicts block application. For example, `esports` conflicts with `gaming` and `laptop`. Inspect the suggested mode before applying. Importing a `.w11t.json` profile stages its selection for review. It cannot supply new scripts.
+
 ## Features and categories
 
 | Page | What you can review or change |
 | --- | --- |
+| Modes | Review a suggested mode, add-ons, conflicts and available tweaks |
+| Results | Compare boot time, process count, RAM, running services, startup entries and Temp size. Export a Markdown table. |
+| Repair | Inspect storage and reliability, generate reports or explicitly run diagnostics and repair tools |
 | Overview | OS build, CPU, memory, GPUs, available space and protection status |
 | Security | File extensions, AutoPlay and explicit actions to enable Defender protection |
 | Performance | Window effects, startup delay, background apps, hibernation and supported power modes |
@@ -58,9 +104,9 @@ If Windows marked the files as downloaded, inspect them first. Unblock only the 
 
 ### Language and local files
 
-The first run uses Russian for Russian and Kazakh UI cultures and English otherwise. The header button switches languages. The CLI uses the same saved language. `-Language en` or `-Language ru` overrides it for one invocation.
+The first run uses Russian for Russian UI cultures, Kazakh for Kazakh UI cultures and English otherwise. The header button switches languages. The CLI uses the same saved language. `-Language en`, `-Language ru` or `-Language kk` overrides it for one invocation.
 
-The app stores `language`, `targetDrive` and `logDir` in `config/settings.json`. It uses `logs/` and `backups/` beside the launcher when writable. Otherwise it uses `%LOCALAPPDATA%\Win11Tweaker`. Keep the data folder, including `config/moves.json`, until you have restored any moved folders. Avoid sharing these files. The read-only checks do not create them.
+The app stores `language`, `targetDrive` and `logDir` in `config/settings.json`. Local snapshots and drift records live in `history/`. It uses `logs/` and `backups/` beside the launcher when writable. Otherwise it uses `%LOCALAPPDATA%\Win11Tweaker`. Keep the data folder, including `config/moves.json`, until you have restored any moved folders. Avoid sharing these files. The read-only checks do not create them.
 
 ### File cleanup
 
@@ -84,7 +130,14 @@ Use Windows PowerShell 5.1 from the project folder. Run a single read-only mode 
 & .\app\Tweaker.ps1 -Language en -SelfTest
 & .\app\Tweaker.ps1 -SelfTest -MeasureStartup
 & .\app\Tweaker.ps1 -Status -Json | ConvertFrom-Json
+& .\app\Tweaker.ps1 -Language kk -ListPresets
+& .\app\Tweaker.ps1 -Preset 'gaming,privacy' -WhatIf -Json
+& .\app\Tweaker.ps1 -Apply Recommended -WhatIf
+& .\app\Tweaker.ps1 -Revert All -WhatIf
+& .\app\Tweaker.ps1 -DriftCheck -Json
 ```
+
+`-WhatIf` supports one of `-Apply`, `-Preset` or `-Revert` per invocation. It cannot preview cleanup, relocation or repair. `-DriftCheck` reports previously applied settings that changed. The optional scheduled check can notify you after Windows Update. It never reapplies changes automatically.
 
 The following examples **change the PC**. Run only the command you intend in an elevated window. Review available IDs with `-Status` first.
 
@@ -93,28 +146,35 @@ The following examples **change the PC**. Run only the command you intend in an 
 & .\app\Tweaker.ps1 -Apply sec.fileext
 & .\app\Tweaker.ps1 -Revert sec.fileext
 & .\app\Tweaker.ps1 -Apply Recommended
+& .\app\Tweaker.ps1 -Preset 'gaming,privacy'
 & .\app\Tweaker.ps1 -Revert All
 & .\app\Tweaker.ps1 -Cleanup temp
 & .\app\Tweaker.ps1 -Move dxcache
 ```
 
-The optional startup test renders a hidden, disabled WPF window and reads real system state. It prints elapsed milliseconds for the first frame of the main window, control layout and first status refresh, then closes automatically. Times start inside the script and exclude process creation. Normal GUI sessions record the same timings in the local log. JSON status now includes system and hardware information. Review it before sharing.
+The optional startup test renders a hidden, disabled WPF window and reads real system state. It prints elapsed milliseconds for the first frame of the main window, control layout and full initial state. It then times a separate refresh and closes automatically. Use `-SelfTest -VisibleStartup` to see the window. Times start inside the script and exclude process creation. Normal GUI sessions record startup and phase timings in the local log. JSON status now includes system and hardware information. Review it before sharing.
 
 Pass multiple IDs as one quoted comma-separated string. `-Log` specifies a log file for changes. Use `-TargetDrive` with a drive letter for a one-run override. Cleanup and `-Oosu` require interactive confirmation. Package removals are GUI-only. The app does not download software, send its own telemetry or update itself. Other applications and Windows services have their own network behavior.
 
+### Network access
+
+There is no app telemetry or automatic code download. An optional GitHub release check is off by default. It needs a configured `owner` and `repo` in `config/app.json` and requests release metadata at most once every seven days. The example placeholders keep it inactive. Opening an external link is a separate user action. Windows repair tools and other programs may use their own network connections.
+
 ## Anti-cheat safety
 
-Guard checks catalog entries for protected registry settings, services and tasks. The app leaves Secure Boot, TPM, VBS, HVCI, DEP, IOMMU, SmartScreen, UAC and Windows Update protection in place. The two Defender actions only enable protection. Neither is recommended automatically. The status panel is informational. It cannot predict account eligibility, bans or compatibility with a particular game or anti-cheat release.
+Guard checks catalog entries for protected registry settings, services and tasks. The app leaves Secure Boot, TPM, VBS, HVCI, DEP, IOMMU, SmartScreen, UAC, Windows Firewall and Windows Update protection in place. The two Defender actions only enable protection. Neither is recommended automatically. The status panel is informational. It cannot predict account eligibility, bans or compatibility with a particular game or anti-cheat release.
 
 ## Rollback
 
 1. Use a switch again to restore its defined default. A default can differ from your previous custom value.
 2. **Revert all** skips protected or excluded items including Defender, power, hibernation, Game Mode, GPU scheduling and most apps. On Windows 10, it re-registers locally retained packages recorded by `app.junk` and `app.phonelink`. Batch changes require a restore point and backup. If either fails, inspect the log before retrying.
-3. Check the timestamped backup directory. Review individual `.reg` files before importing them. Service, task and state snapshots are references. You can also open Windows System Restore from the backup page.
+3. Choose a dated backup and preview the restore plan. New snapshots preserve recorded registry, service and task values. Older backups can fall back to catalog defaults. The app does not execute registry exports. Retention is off by default. You can also open Windows System Restore from the backup page.
 4. Restore relocated folders on their own page. For removed apps, use the same switch to register a retained local package. If Windows removed that package, reinstall via Microsoft Store. This does not restore personal app data.
 5. Export your existing O&O settings in O&O before import. Use that export to restore them separately.
 
-## Myths
+## Optimization myths
+
+[Мифы оптимизации и ограничения ручных настроек](docs/Myths.md)
 
 - **More tweaks always mean more FPS.** Results depend on the workload. Compare frame times under the same conditions before keeping a change.
 - **Clearing caches always speeds up games.** Rebuilding shader caches can cause stutter. Shader cleanup is off by default.
@@ -128,19 +188,25 @@ Guard checks catalog entries for protected registry settings, services and tasks
 
 **Why did a batch stop?** Check System Protection, free space and the log folder. A managed policy may prevent changes. Do not disable security features to make a tweak work.
 
-## Support
+**What if startup fails?** Record the error and `LanguageMode`. Run `-SelfTest` from a console for details. On a managed device ask the administrator about script policy.
 
-Open a [bug report](.github/ISSUE_TEMPLATE/bug_report.md) with the Windows build, PowerShell version, setting ID and redacted error text. Omit account names, paths, logs and backup files.
+## Support the author
 
-## Contributing
+Report reproducible bugs with the Windows build, tweak ID and redacted error. Translations and tests on spare systems also help. Use the repository Security tab for private reports. Never post logs, profiles or backup files publicly.
 
-Keep Windows PowerShell 5.1 compatibility, the Guard checks, explicit rollback behavior and matching English and Russian translations. Save PowerShell scripts as UTF-8 with BOM and CRLF. Before submitting changes, run `python -I -B tests/check.py`, `& .\tests\Check.ps1` and `& .\app\Tweaker.ps1 -SelfTest`. The file safety tests create disposable directories and a junction under `tests` on a local NTFS drive. Test system changes only on a disposable Windows installation.
+The default package contains only `config/donate.example.json`. The support button appears with valid local methods. Before sending money verify the recipient independently. You can disable reminders in Settings. Support is optional and unlocks no features.
 
-## По-русски
+## Русский
 
-Распакуйте проект и проверьте исходники. В Windows PowerShell 5.1 из папки проекта выполните `& .\app\Tweaker.ps1 -SelfTest` и `& .\app\Tweaker.ps1 -Status`. Для просмотра без повышения прав запустите `& .\app\Tweaker.ps1`. Для изменений откройте `Start.bat`. Язык меняется кнопкой в заголовке.
+Распакуйте ZIP, сравните SHA256 с файлом релиза и откройте Windows PowerShell 5.1 в папке программы. Выполните `.\app\Tweaker.ps1 -SelfTest` и `.\app\Tweaker.ps1 -Status -Language ru`. Для просмотра без повышения прав запустите `.\app\Tweaker.ps1` в обычной консоли. Для изменений откройте `Start.bat`.
 
-Перед групповыми изменениями программа создаёт точку восстановления и резервную копию. Откат возвращает стандартные значения и пропускает защищённые пункты. Очистка удаляет файлы безвозвратно. Держите отдельную копию важных данных. Перенесённые папки возвращайте через «Перенос». Не удаляйте `config/moves.json` до возврата данных.
+В мастере выберите режим и проверьте предпросмотр. Сохраните исходный замер в «Результатах». Перед массовыми изменениями программа требует точку восстановления и backup. «Откатить всё» пропускает защищённые пункты и исключения. Для точного возврата записанных значений откройте историю копий. Перенос отменяйте на своей странице. Сохраните `config/moves.json` до возврата папок. Очистка необратима. Проверка обновлений выключена. Поддержать автора можно тестами и переводами.
+
+## Қазақша
+
+ZIP файлының SHA256 мәнін тексеріп, архивті ашыңыз. Бағдарлама қалтасынан Windows PowerShell 5.1 іске қосып, `.\app\Tweaker.ps1 -SelfTest` және `.\app\Tweaker.ps1 -Status -Language kk` пәрмендерін орындаңыз. Өзгерістер енгізу үшін `Start.bat` файлын ашыңыз.
+
+Режимді таңдап, өзгерістер тізімін алдын ала қарап шығыңыз. Жаппай өзгерістер алдында бағдарлама қалпына келтіру нүктесін және сақтық көшірмені жасайды. Қорғалған баптаулар жалпы кері қайтаруға кірмейді. Жылжытылған қалталарды бөлек қайтарыңыз. Тазалау кезінде жойылған файлдар қалпына келмейді. Маңызды деректердің жеке көшірмесін сақтаңыз.
 
 ## License
 

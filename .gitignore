@@ -8,3 +8,5 @@ config/settings.json
 *.tw-bak
 Thumbs.db
 desktop.ini
+/dist/
+/config/donate.json

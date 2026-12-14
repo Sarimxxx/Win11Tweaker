@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $root 'app'
-$files = @(Get-ChildItem -LiteralPath $app, $PSScriptRoot -Filter '*.ps1' -File -Recurse)
+$files = @(Get-ChildItem -LiteralPath $app, $PSScriptRoot, (Join-Path $root 'tools') -Filter '*.ps1' -File -Recurse)
 foreach ($file in $files) {
     $tokens = $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
@@ -27,6 +27,17 @@ foreach ($file in $files) {
     }
 }
 "PASS PowerShell $($PSVersionTable.PSVersion) parser, names and workers ($($files.Count) files)"
+
+# Parse embedded Windows PowerShell steps without installing or running CI dependencies.
+$workflow = [IO.File]::ReadAllText((Join-Path $root '.github\workflows\lint.yml'))
+$steps = [regex]::Matches($workflow, '(?m)^        run: \|\r?\n((?:          .*\n)+)')
+if (-not $steps.Count) { throw 'Missing CI script blocks' }
+foreach ($step in $steps) {
+    $errors = $null
+    $null = [Management.Automation.Language.Parser]::ParseInput($step.Groups[1].Value, [ref]$null, [ref]$errors)
+    if ($errors.Count) { throw "CI PowerShell syntax $($errors | Out-String)" }
+}
+"PASS CI PowerShell script blocks ($($steps.Count))"
 
 . (Join-Path $app 'Core.ps1')
 $script:TwSettings = [ordered]@{ language = 'en'; targetDrive = ''; logDir = 'logs' }
@@ -84,6 +95,56 @@ foreach ($field in $invalidFields.Keys) {
     $copy[$field] = $invalidFields[$field]
     if (-not @(Test-TwCatalog @($copy)).Count) { throw "Invalid $field" }
 }
+# Exercise the dispatch and all admin gates with inert implementations.
+& {
+    $calls = @{ Admin=$false; Count=0 }
+    function Test-TwAdmin { $calls.Admin }
+    function Write-TwLog {}
+    function Restart-TwExplorer { $calls.Count++ }
+    function Get-TwStorageHealth { $calls.Count++; 'storage' }
+    function Get-TwReliabilitySummary { $calls.Count++; 'reliability' }
+    function Reset-TwUpdateCache { $calls.Count++; 'cache' }
+    function Invoke-TwRepairProcess {
+        param($FilePath,$Arguments,$Title,[switch]$UnicodeOutput,$CancelToken,$FixedSeconds)
+        $calls.Count++
+        if ($Arguments -match '/output "([^"]+)"') {
+            if ((Split-Path -Parent $Matches[1]) -ne $script:TwLogDir) { throw 'Unexpected report path' }
+            [IO.File]::WriteAllText($Matches[1],'fixture')
+        }
+        @{ Cancelled=[bool]$CancelToken; ExitCode=0; Summary='mock' }
+    }
+    $before = $script:TwLogDir
+    $fixture = Join-Path $PSScriptRoot ('tw-repair-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $script:TwLogDir = $fixture
+        foreach ($item in $script:TwRepairs) {
+            $calls.Count = 0
+            if ($item.Admin) {
+                $calls.Admin = $false
+                $denied = $false
+                try { $null = Invoke-TwRepairAction $item.Id } catch { $denied = $_.Exception.Message -eq (Get-TwText 'admin.required') }
+                if (-not $denied -or $calls.Count) { throw "Repair admin gate $($item.Id)" }
+            }
+            $calls.Admin = $true
+            $result = Invoke-TwRepairAction $item.Id
+            if (-not $calls.Count -or $result.Id -ne $item.Id -or -not $result.Text) { throw "Repair dispatch $($item.Id)" }
+            if ($item.Cancellable -and (Invoke-TwRepairAction $item.Id $true).Text -ne 'mock') { throw "Repair cancellation $($item.Id)" }
+        }
+    } finally {
+        $script:TwLogDir = $before
+        if (Test-Path -LiteralPath $fixture) {
+            try {
+                $resolved = [IO.Path]::GetFullPath($fixture)
+                if ([IO.Path]::GetDirectoryName($resolved) -ne $PSScriptRoot -or
+                    [IO.Path]::GetFileName($resolved) -notmatch '^tw-repair-[a-f0-9]{32}$' -or
+                    -not (Test-TwPlainFolder $resolved)) { throw 'Unsafe repair fixture teardown' }
+                $null = Get-TwTreeStats $resolved
+                Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+            } catch { Write-Warning $_.Exception.Message; throw }
+        }
+    }
+}
+'PASS repair dispatch, admin gates, cancellation and reports (12 mocked actions)'
 'PASS required metadata, ranges, enums, tags and single-line Why'
 
 & {
@@ -704,7 +765,8 @@ function Test-TwPreviewCoverage($Catalog) {
 }
 Test-TwPreviewCoverage $script:TwCatalog
 Assert-TwRejected { Test-TwPreviewCoverage @(@{ Id='fixture.unhandled'; Apply={ throw 'Must never run' } }) } 'missing preview'
-if ($launcher -notmatch 'Write-TwLog \$script:RefreshText' -or $launcher -notmatch '\$MeasureStartup -and -not \$VisibleStartup') {
+if ($launcher -notmatch 'Write-TwLog \$script:RefreshText' -or $launcher -notmatch '\$script:RefreshWatch\.Stop\(' -or
+    $launcher -notmatch '\$MeasureStartup -and -not \$VisibleStartup') {
     throw 'Visible startup instrumentation'
 }
 foreach ($locale in 'ru','kk','en') {
@@ -823,6 +885,83 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     try {
         [void][IO.Directory]::CreateDirectory((Join-Path $base 'config'))
         [void][IO.Directory]::CreateDirectory((Join-Path $base 'backups'))
+        & {
+            $fixture = Join-Path $base 'release'
+            foreach ($dir in 'app','config','tools','docs','logs','backups','history','tests') {
+                [void][IO.Directory]::CreateDirectory((Join-Path $fixture $dir))
+            }
+            foreach ($file in 'Start.bat','LICENSE','README.md','CHANGELOG.md','tools/Build-Release.ps1',
+                'config/app.json','config/donate.example.json','config/ooshutup10-claude.cfg',
+                'docs/Myths.md','docs/Windows10.md','docs/screenshot.png') {
+                Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $fixture $file)
+            }
+            $runtime = @(Get-ChildItem -LiteralPath $app -File | Where-Object { $_.Extension -in '.ps1','.xaml' })
+            foreach ($file in $runtime) {
+                Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $fixture 'app')
+            }
+            foreach ($file in 'docs/Stage5.md','backups/data','history/data','logs/data','config/settings.json',
+                'config/moves.json','tests/Check.ps1','app/private.w11t.json','local.w11t.json','app/unlisted.ps1') {
+                [IO.File]::WriteAllText((Join-Path $fixture $file),'private-fixture')
+            }
+            $build = Join-Path $fixture 'tools\Build-Release.ps1'
+            $donate = Join-Path $fixture 'config\donate.json'
+            $validLink = '{"type":"link","title":"Fixture","url":"https://example.invalid/support"}'
+            $zip = Join-Path $fixture "dist\Win11Tweaker-v$script:TwVersion.zip"
+            $sums = Join-Path $fixture 'dist\SHA256SUMS.txt'
+            $invalidCard = '[{"type":"card","bank":"test","value":"' + ('1' * 16) + '"}]'
+            foreach ($bad in $invalidCard,'broken','[]','[{}]', '[{"type":"phone","bank":"test","value":"+X"}]',
+                "[$validLink,{}]",'[{"type":"link","title":"X","url":"http://example.invalid"}]') {
+                [IO.File]::WriteAllText($donate,$bad)
+                Assert-TwRejected { & $build -IncludeDonate } 'invalid donation config'
+                if (Test-Path -LiteralPath $zip) { throw 'Invalid release published' }
+            }
+            [IO.File]::WriteAllText($donate,"[$validLink]")
+            foreach ($include in $true,$false) {
+                $lines = if ($include) { & $build -IncludeDonate } else { & $build }
+                $report = $lines -join ' '
+                if (-not $report.Contains("config/donate.json included: $include") -or $report.Contains('example.invalid')) {
+                    throw 'Donation build report'
+                }
+                $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+                if ([IO.File]::ReadAllText($sums).Trim() -cne "$sha  $([IO.Path]::GetFileName($zip))" -or
+                    @(Get-ChildItem -LiteralPath (Split-Path $zip) -Force).Count -ne 2) { throw 'Release output or SHA256' }
+                $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+                try {
+                    $names = @($archive.Entries.FullName)
+                    $expected = @('LICENSE','README.md','Start.bat','CHANGELOG.md','docs/Myths.md','docs/Windows10.md',
+                        'docs/screenshot.png','config/donate.example.json','config/app.json','config/ooshutup10-claude.cfg')
+                    $expected += @($runtime | ForEach-Object { 'app/' + $_.Name })
+                    if ($include) { $expected += 'config/donate.json' }
+                    if (Compare-Object $expected $names -CaseSensitive) { throw 'Unexpected ZIP manifest' }
+                    if ($include) {
+                        $reader = [IO.StreamReader]::new($archive.GetEntry('config/donate.json').Open())
+                        try { if ($reader.ReadToEnd() -cne "[$validLink]") { throw 'Unvalidated ZIP bytes' } }
+                        finally { $reader.Dispose() }
+                    }
+                } finally { $archive.Dispose() }
+            }
+            'PASS release version, exact ZIP manifest, dist, SHA256, opt-in, invalid and mixed donations'
+
+            # Replace only the modal call in a disposable launcher and fail before Lang.ps1.
+            $entry = Join-Path $fixture 'app\Tweaker.ps1'
+            $call = "[void][Windows.MessageBox]::Show(`$Message, 'Win11 Tweaker', 'OK', 'Error')"
+            $source = [IO.File]::ReadAllText($entry)
+            if (-not $source.Contains($call)) { throw 'Missing startup MessageBox' }
+            [IO.File]::WriteAllText($entry,$source.Replace($call,'Write-Output "MOCK-BOX $Message"'),[Text.Encoding]::UTF8)
+            [IO.File]::WriteAllText((Join-Path $fixture 'app\Core.ps1'),"throw 'fixture-core-failed'",[Text.Encoding]::UTF8)
+            foreach ($cli in $false,$true) {
+                $flags = @()
+                if ($cli) { $flags += '-Status' }
+                $ErrorActionPreference = 'Continue'
+                $output = (& "$PSHOME\powershell.exe" -NoProfile -NonInteractive -STA -File $entry @flags 2>&1) -join ' '
+                $code = $LASTEXITCODE
+                $ErrorActionPreference = 'Stop'
+                if ($code -ne 1 -or $output -notmatch 'fixture-core-failed' -or
+                    ($cli -and $output -match 'MOCK-BOX') -or
+                    (-not $cli -and $output -notmatch 'MOCK-BOX .*LanguageMode: \w+')) { throw "Startup fixture CLI=$cli exit=$code $output" }
+            }
+            'PASS Core throw before Lang, GUI MessageBox mock with LanguageMode and CLI error exit 1'
+        }
         $script:TwRoot = $base
         Write-TwJson (Join-Path $base 'config\settings.json') @{ language='en'; checkUpdates='true'; retentionDays=-1 }
         Initialize-TwSettings -DeferVolumes
@@ -1126,7 +1265,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
                 if ($Uri -cne 'https://api.github.com/repos/example/test/releases/latest' -or $Method -ne 'Get' -or
                     $MaximumRedirection -ne 0 -or -not $UseBasicParsing -or $TimeoutSec -gt 15) { throw 'Bad request' }
                 if ($calls.Fail) { throw 'Simulated offline' }
-                [pscustomobject]@{tag_name='v1.10.2'; html_url='https://invalid.example/ignore'}
+                [pscustomobject]@{tag_name='v10.10.2'; html_url='https://invalid.example/ignore'}
             }
             Set-Alias -Name Invoke-RestMethod -Value Invoke-TwFixtureRequest -Scope Local
             function Write-TwLog {}
@@ -1142,9 +1281,9 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
             if ($calls.Count) { throw 'Invalid endpoint' }
             Write-TwJson $config @{owner='example';repo='test'}
             $release = Invoke-TwUpdateCheck; $cached = Invoke-TwUpdateCheck
-            if ($calls.Count -ne 1 -or $release.Url -ne 'https://github.com/example/test/releases/tag/v1.10.2' -or
+            if ($calls.Count -ne 1 -or $release.Url -ne 'https://github.com/example/test/releases/tag/v10.10.2' -or
                 $cached.Url -ne $release.Url) { throw 'Release cache or URL' }
-            foreach ($tag in 'v1.0.0','v1.0.0.0','v0.9.0','v1.4.0-beta','v2.0.0/../../x','https://invalid.example') {
+            foreach ($tag in "v$script:TwVersion","v$script:TwVersion.0",'v0.9.0','v1.4.0-beta',"v$script:TwVersion/../../x",'https://invalid.example') {
                 if (Get-TwReleaseInfo 'example/test' $tag) { throw 'Unsafe release link' }
             }
             Write-TwJson (Join-Path $script:TwHistoryDir 'github-check.json') @{ Repo='example/test'; UtcTicks=[datetime]::UtcNow.AddDays(-8).Ticks }
