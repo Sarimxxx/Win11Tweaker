@@ -145,6 +145,11 @@ check(sorted(matrix) == sorted(catalog), "Windows 10 catalog matrix")
 check((ROOT / "docs/screenshot.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
       and "](docs/screenshot.png)" in data["README.md"], "README screenshot")
 print("PASS Windows 10 matrix and screenshot")
+# The GUI only sees the worker's projection. Every catalog field it filters or shows must travel.
+display = re.search(r"\$display = foreach \(\$item in \$script:TwCatalog\) \{(.*?)\r?\n\}", sources["app/Tweaker.ps1"], re.S)
+check(display and all(f"{k} = $item.{k}" in display.group(1) for k in ("Level", "What", "Affects")),
+      "Worker display catalog fields")
+print("PASS worker display catalog carries Level, What and Affects")
 ignored = set(data[".gitignore"].splitlines())
 check({"backups/", "logs/", "history/", "*.w11t.json", "config/moves.json", "config/settings.json", "*.log", "*.tw-bak",
        "Thumbs.db", "desktop.ini", "/dist/", "/config/donate.json"} <= ignored, "missing exclusions")

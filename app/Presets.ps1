@@ -298,7 +298,8 @@ function Resolve-TwPresetSelection {
         [string[]]$PresetIds,
         [object[]]$Catalog,
         [hashtable]$StateMap = $null,
-        [switch]$IncludeUnavailable
+        [switch]$IncludeUnavailable,
+        [string]$Experience = 'advanced'
     )
     $selected = @()
     $seenPresets = @{}
@@ -316,9 +317,11 @@ function Resolve-TwPresetSelection {
     $catById = @{}
     foreach ($t in $Catalog) { if ($t.Id) { $catById[$t.Id] = $t } }
 
+    $basicOnly = ($Experience -eq 'basic')
     $seenTweaks = @{}
     $allValid = New-Object System.Collections.Generic.List[object]
     $available = New-Object System.Collections.Generic.List[object]
+    $skippedAdvanced = New-Object System.Collections.Generic.List[object]
     $notOnBattery = $false
     foreach ($p in $selected) {
         if ($p.NotOnBattery) { $notOnBattery = $true }
@@ -337,7 +340,10 @@ function Resolve-TwPresetSelection {
                     $isAvailable = Test-TwAvailable $t
                 }
             }
-            if ($isAvailable) { $available.Add($t) }
+            if ($isAvailable) {
+                if ($basicOnly -and $t.Level -ne 'Basic') { $skippedAdvanced.Add($t) }
+                else { $available.Add($t) }
+            }
         }
     }
     $applied = 0
@@ -355,6 +361,7 @@ function Resolve-TwPresetSelection {
         Conflicts = $conflicts
         TweakIds = $tweakIds
         Tweaks = $availArr
+        SkippedAdvanced = $skippedAdvanced.ToArray()
         TotalCount = $allValid.Count
         AvailableCount = $availArr.Count
         AppliedCount = $applied

@@ -6,7 +6,7 @@
 ![Languages](https://img.shields.io/badge/languages-EN_%7C_RU_%7C_KK-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
 
-Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 126 tweaks, 10 modes, 12 cleanup categories, 12 relocation options and 12 repair and diagnostic actions. Availability depends on your PC.
+Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 126 tweaks (split into **Basic** and **Advanced** experience levels), 10 modes, 12 cleanup categories, 12 relocation options and 12 repair and diagnostic actions. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
@@ -16,11 +16,11 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 ## Download
 
-[![Download Win11 Tweaker v2.0.0](https://img.shields.io/badge/Download-Win11Tweaker--v2.0.0.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.0.0/Win11Tweaker-v2.0.0.zip)
+[![Download Win11 Tweaker v2.1.0](https://img.shields.io/badge/Download-Win11Tweaker--v2.1.0.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.1.0/Win11Tweaker-v2.1.0.zip)
 
 [All releases and SHA256](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Do not use the green **Code → Download ZIP** button: that is the source code for developers.
 
-1. Click **Download** above and save `Win11Tweaker-v2.0.0.zip`.
+1. Click **Download** above and save `Win11Tweaker-v2.1.0.zip`.
 2. Right-click the ZIP → **Extract All…** → choose a folder, for example `C:\Win11Tweaker`. Do not run the app from inside the ZIP.
 3. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
 4. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
@@ -66,7 +66,7 @@ Check what will change, keep a local record, and see which settings change again
 
 ## Quick start
 
-1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v2.0.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
+1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v2.1.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
 2. Open Windows PowerShell in that folder. Run the two read-only checks below.
 3. Open `Start.bat` and review the Windows UAC prompt. To browse without elevation, run `& .\app\Tweaker.ps1` from a normal Windows PowerShell window.
 4. Select a language and mode in the wizard. Read the preview before confirming. Review each separate cleanup or repair prompt carefully. Use **Refresh** to reread the system state.
@@ -95,25 +95,27 @@ The first mode is primary. Additional modes extend the selection. Duplicate IDs 
 
 ## Features and categories
 
+Win11 Tweaker starts in **Basic** experience level by default so everyday users only see safe, reversible tweaks with plain-language explanations of what changes and what it affects. Advanced sections (Services, Scheduled Tasks, Move Folders, O&O ShutUp10++) and system-altering tweaks unlock when you switch to **Advanced** in the First-Run Wizard or Settings.
+
 | Page | What you can review or change |
 | --- | --- |
-| Modes | Review a suggested mode, add-ons, conflicts and available tweaks |
+| Modes | Review a suggested mode, add-ons, conflicts and available tweaks (Advanced preset tweaks are automatically skipped in Basic mode) |
 | Results | Compare boot time, process count, RAM, running services, startup entries and Temp size. Export a Markdown table. |
 | Repair | Inspect storage and reliability, generate reports or explicitly run diagnostics and repair tools |
-| Overview | OS build, CPU, memory, GPUs, available space and protection status |
+| Overview | OS build, CPU, memory, GPUs, available space, protection status and one-click recommended actions |
 | Security | File extensions, AutoPlay and explicit actions to enable Defender protection |
 | Performance | Window effects, startup delay, background apps, hibernation and supported power modes |
 | Gaming | Game Mode, recording, mouse settings, GPU scheduling and CS2 graphics preference when detected |
 | Privacy | Diagnostic data policies, advertising, activity history and search suggestions |
 | Interface | Start, taskbar, context menus, widgets and themes |
 | File Explorer | Navigation pane, file visibility, folder layout and long paths |
-| Services and scheduled tasks | Selected startup modes and diagnostic tasks. Missing items show as unavailable. |
+| Services and scheduled tasks | *(Advanced)* Selected startup modes and diagnostic tasks. Missing items show as unavailable. |
 | Apps | Confirmed current-user package removal with a local registration source. OneDrive has a startup switch. |
 | Startup | Run entries, startup folders and sign-in tasks |
-| Cleanup | Estimate space, review selected categories and confirm file deletion |
-| Move folders | Select a destination, move supported folders and restore them to their original location |
-| O&O ShutUp10++ | Review and explicitly import the optional privacy profile |
-| Backup and restore | Create a restore point, export registry keys and inspect logs |
+| Cleanup | Automatic background size calculation, expandable list of deleted paths, sticky summary bar and confirmed deletion |
+| Move folders | *(Advanced)* Select a destination, move supported folders and restore them to their original location |
+| O&O ShutUp10++ | *(Advanced)* Review and explicitly import the optional privacy profile |
+| Backup and restore | Create a restore point, export registry keys, inspect logs and access the double-confirmed Danger Zone rollback |
 
 ### Language and local files
 
@@ -213,7 +215,7 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Как скачать и запустить**
 
-1. [Скачайте Win11Tweaker-v2.0.0.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.0.0/Win11Tweaker-v2.0.0.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
+1. [Скачайте Win11Tweaker-v2.1.0.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.1.0/Win11Tweaker-v2.1.0.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
 2. Правый клик по ZIP → **Извлечь все…** → выберите папку, например `C:\Win11Tweaker`. Не запускайте программу прямо из архива.
 3. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
 4. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
@@ -228,7 +230,7 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Қалай жүктеп, іске қосу керек**
 
-1. [Win11Tweaker-v2.0.0.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.0.0/Win11Tweaker-v2.0.0.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
+1. [Win11Tweaker-v2.1.0.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.1.0/Win11Tweaker-v2.1.0.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
 2. ZIP файлын оң жақпен басыңыз → **Барлығын шығару…** → қалтаны таңдаңыз, мысалы `C:\Win11Tweaker`. Бағдарламаны архивтің ішінен іске қоспаңыз.
 3. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
 4. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.

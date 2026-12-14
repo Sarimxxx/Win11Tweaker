@@ -193,31 +193,43 @@ function Reset-TwUpdateCache {
 
 $script:TwRepairs = @(
     @{ Id = 'rep.sfc'; Group = 'system'; Admin = $true; Cancellable = $true; Caution = $false
-       Name = (Get-TwText 'rep.sfc.name'); Desc = (Get-TwText 'rep.sfc.desc'); Why = (Get-TwText 'rep.sfc.why') }
+       Name = (Get-TwText 'rep.sfc.name'); Desc = (Get-TwText 'rep.sfc.desc'); Why = (Get-TwText 'rep.sfc.why')
+       What = (Get-TwText 'rep.sfc.what'); Affects = (Get-TwText 'rep.sfc.affects') }
     @{ Id = 'rep.dism'; Group = 'system'; Admin = $true; Cancellable = $true; Caution = $false
-       Name = (Get-TwText 'rep.dism.name'); Desc = (Get-TwText 'rep.dism.desc'); Why = (Get-TwText 'rep.dism.why') }
+       Name = (Get-TwText 'rep.dism.name'); Desc = (Get-TwText 'rep.dism.desc'); Why = (Get-TwText 'rep.dism.why')
+       What = (Get-TwText 'rep.dism.what'); Affects = (Get-TwText 'rep.dism.affects') }
     @{ Id = 'rep.wucache'; Group = 'system'; Admin = $true; Cancellable = $false; Caution = $true
-       Name = (Get-TwText 'rep.wucache.name'); Desc = (Get-TwText 'rep.wucache.desc'); Why = (Get-TwText 'rep.wucache.why') }
+       Name = (Get-TwText 'rep.wucache.name'); Desc = (Get-TwText 'rep.wucache.desc'); Why = (Get-TwText 'rep.wucache.why')
+       What = (Get-TwText 'rep.wucache.what'); Affects = (Get-TwText 'rep.wucache.affects') }
     @{ Id = 'rep.dns'; Group = 'network'; Admin = $false; Cancellable = $false; Caution = $false
-       Name = (Get-TwText 'rep.dns.name'); Desc = (Get-TwText 'rep.dns.desc'); Why = (Get-TwText 'rep.dns.why') }
+       Name = (Get-TwText 'rep.dns.name'); Desc = (Get-TwText 'rep.dns.desc'); Why = (Get-TwText 'rep.dns.why')
+       What = (Get-TwText 'rep.dns.what'); Affects = (Get-TwText 'rep.dns.affects') }
     @{ Id = 'rep.netreset'; Group = 'network'; Admin = $true; Cancellable = $false; Caution = $true
-       Name = (Get-TwText 'rep.netreset.name'); Desc = (Get-TwText 'rep.netreset.desc'); Why = (Get-TwText 'rep.netreset.why') }
+       Name = (Get-TwText 'rep.netreset.name'); Desc = (Get-TwText 'rep.netreset.desc'); Why = (Get-TwText 'rep.netreset.why')
+       What = (Get-TwText 'rep.netreset.what'); Affects = (Get-TwText 'rep.netreset.affects') }
     @{ Id = 'rep.explorer'; Group = 'network'; Admin = $false; Cancellable = $false; Caution = $false
-       Name = (Get-TwText 'rep.explorer.name'); Desc = (Get-TwText 'rep.explorer.desc'); Why = (Get-TwText 'rep.explorer.why') }
+       Name = (Get-TwText 'rep.explorer.name'); Desc = (Get-TwText 'rep.explorer.desc'); Why = (Get-TwText 'rep.explorer.why')
+       What = (Get-TwText 'rep.explorer.what'); Affects = (Get-TwText 'rep.explorer.affects') }
     @{ Id = 'rep.ssdhealth'; Group = 'storage'; Admin = $false; Cancellable = $false; Caution = $false; ReadOnly = $true
-       Name = (Get-TwText 'rep.ssdhealth.name'); Desc = (Get-TwText 'rep.ssdhealth.desc'); Why = (Get-TwText 'rep.ssdhealth.why') }
+       Name = (Get-TwText 'rep.ssdhealth.name'); Desc = (Get-TwText 'rep.ssdhealth.desc'); Why = (Get-TwText 'rep.ssdhealth.why')
+       What = (Get-TwText 'rep.ssdhealth.what'); Affects = (Get-TwText 'rep.ssdhealth.affects') }
     @{ Id = 'rep.trim'; Group = 'storage'; Admin = $true; Cancellable = $true; Caution = $false
        Available = { Test-TwSsdPresent }
-       Name = (Get-TwText 'rep.trim.name'); Desc = (Get-TwText 'rep.trim.desc'); Why = (Get-TwText 'rep.trim.why') }
+       Name = (Get-TwText 'rep.trim.name'); Desc = (Get-TwText 'rep.trim.desc'); Why = (Get-TwText 'rep.trim.why')
+       What = (Get-TwText 'rep.trim.what'); Affects = (Get-TwText 'rep.trim.affects') }
     @{ Id = 'rep.chkdsk'; Group = 'storage'; Admin = $true; Cancellable = $true; Caution = $false
-       Name = (Get-TwText 'rep.chkdsk.name'); Desc = (Get-TwText 'rep.chkdsk.desc'); Why = (Get-TwText 'rep.chkdsk.why') }
+       Name = (Get-TwText 'rep.chkdsk.name'); Desc = (Get-TwText 'rep.chkdsk.desc'); Why = (Get-TwText 'rep.chkdsk.why')
+       What = (Get-TwText 'rep.chkdsk.what'); Affects = (Get-TwText 'rep.chkdsk.affects') }
     @{ Id = 'rep.battery'; Group = 'reports'; Admin = $false; Cancellable = $false; Caution = $false; ReadOnly = $true
        Available = { (Get-TwSystemInfo).HasBattery -eq $true }
-       Name = (Get-TwText 'rep.battery.name'); Desc = (Get-TwText 'rep.battery.desc'); Why = (Get-TwText 'rep.battery.why') }
+       Name = (Get-TwText 'rep.battery.name'); Desc = (Get-TwText 'rep.battery.desc'); Why = (Get-TwText 'rep.battery.why')
+       What = (Get-TwText 'rep.battery.what'); Affects = (Get-TwText 'rep.battery.affects') }
     @{ Id = 'rep.energy'; Group = 'reports'; Admin = $true; Cancellable = $true; Caution = $false; ReadOnly = $true
-       Name = (Get-TwText 'rep.energy.name'); Desc = (Get-TwText 'rep.energy.desc'); Why = (Get-TwText 'rep.energy.why') }
+       Name = (Get-TwText 'rep.energy.name'); Desc = (Get-TwText 'rep.energy.desc'); Why = (Get-TwText 'rep.energy.why')
+       What = (Get-TwText 'rep.energy.what'); Affects = (Get-TwText 'rep.energy.affects') }
     @{ Id = 'rep.reliability'; Group = 'reports'; Admin = $false; Cancellable = $false; Caution = $false; ReadOnly = $true
-       Name = (Get-TwText 'rep.reliability.name'); Desc = (Get-TwText 'rep.reliability.desc'); Why = (Get-TwText 'rep.reliability.why') }
+       Name = (Get-TwText 'rep.reliability.name'); Desc = (Get-TwText 'rep.reliability.desc'); Why = (Get-TwText 'rep.reliability.why')
+       What = (Get-TwText 'rep.reliability.what'); Affects = (Get-TwText 'rep.reliability.affects') }
 )
 
 function Invoke-TwRepairAction([string]$Id, $CancelToken = $null) {

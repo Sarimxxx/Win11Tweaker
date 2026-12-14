@@ -129,12 +129,14 @@ function New-TwOperation([object[]]$Tweaks, [bool]$Enable) {
 function Get-TwOperations($Request) {
     $ErrorActionPreference = 'Stop'
     if ($Request.Kind -eq 'Snapshot') { Get-TwRestoreOperations $Request.Snapshot; return }
+    $basicOnly = ($Request.Experience -eq 'basic')
     $items = @(foreach ($t in $script:TwCatalog) {
         if ($Request.Kind -eq 'RevertAll') {
             if (-not $t.NoRevertAll -and -not $t.EnableOnly -and (Get-TwTweakState $t) -in 'On','Partial') { $t }
             continue
         }
         if ($t.Id -notin $Request.Ids) { continue }
+        if ($basicOnly -and $Request.Kind -in 'Preset','Recommended' -and $t.Level -ne 'Basic') { continue }
         if ($Request.Kind -eq 'Preset' -and ($t.NoPreset -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx -or $t.Risk -eq 'Security')) {
             throw ((Get-TwText 'cli.manual') -f $t.Id)
         }

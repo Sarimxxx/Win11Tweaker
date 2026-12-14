@@ -101,15 +101,19 @@ function New-TwSupportWindow([object[]]$Methods) {
     $dialog = [Windows.Window]::new()
     if ($win.IsVisible) { $dialog.Owner = $win }
     $dialog.Title = Get-TwText 'support.title'
-    $dialog.WindowStartupLocation = 'CenterOwner'; $dialog.Background = Get-TwBrush '#0E1014'
+    $dialog.WindowStartupLocation = 'CenterOwner'; $dialog.Background = Get-TwBrush 'BgBase'
+    $dialog.Foreground = Get-TwBrush 'TextPrimary'
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $dialog.FontSize = 14
+    if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
     $dialog.Width = 580; $dialog.MinWidth = 455; $dialog.MinHeight = 310
     $dialog.SizeToContent = 'Height'; $dialog.MaxHeight = [math]::Min(640, [Windows.SystemParameters]::WorkArea.Height)
     $dialog.ShowInTaskbar = $false
-    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 20 18 20 16
+    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
     $dialog.Content = $dock
     $heading = [Windows.Controls.StackPanel]::new()
-    [void]$heading.Children.Add((New-TwTextBlock $dialog.Title 21 'White' 'SemiBold'))
-    $description = New-TwTextBlock (Get-TwText 'support.description') 14 '#C9CEDA'
+    [void]$heading.Children.Add((New-TwTextBlock $dialog.Title 22 'TextPrimary' 'SemiBold'))
+    $description = New-TwTextBlock (Get-TwText 'support.description') 14 'TextSecondary'
     $description.Margin = New-TwThickness 0 8 0 16
     [void]$heading.Children.Add($description)
     [Windows.Controls.DockPanel]::SetDock($heading,'Top'); [void]$dock.Children.Add($heading)
@@ -133,6 +137,7 @@ function New-TwSupportWindow([object[]]$Methods) {
     [void]$footer.Children.Add($never)
     [Windows.Controls.DockPanel]::SetDock($footer,'Bottom'); [void]$dock.Children.Add($footer)
     $scroll = [Windows.Controls.ScrollViewer]::new(); $scroll.VerticalScrollBarVisibility = 'Auto'
+    if (Get-Command Enable-TwSmoothScroll -ErrorAction SilentlyContinue) { Enable-TwSmoothScroll $scroll }
     $body = [Windows.Controls.StackPanel]::new(); $scroll.Content = $body
     [void]$dock.Children.Add($scroll)
     foreach ($method in $Methods) {
@@ -145,8 +150,8 @@ function New-TwSupportWindow([object[]]$Methods) {
         $card = New-TwCard
         $stack = [Windows.Controls.StackPanel]::new(); $card.Child = $stack
         $label = if ($method.Type -eq 'card') { Get-TwText 'support.card' } else { Get-TwText 'support.phone' }
-        [void]$stack.Children.Add((New-TwTextBlock ($method.Title + ' · ' + $label) 14 '#B9D2FF' 'SemiBold'))
-        $value = New-TwTextBlock (Format-TwMaskedNumber $method.Number) 17 'White'
+        [void]$stack.Children.Add((New-TwTextBlock ($method.Title + ' · ' + $label) 14 'Accent' 'SemiBold'))
+        $value = New-TwTextBlock (Format-TwMaskedNumber $method.Number) 17 'TextPrimary'
         $value.VerticalAlignment = 'Center'; $value.Margin = New-TwThickness 0 0 16 0
         $reveal = New-TwButton (Get-TwText 'support.show')
         $reveal.Tag = @{ Value=$value; Number=$method.Number; Open=$false }
@@ -167,7 +172,7 @@ function New-TwSupportWindow([object[]]$Methods) {
         })
         $row = New-TwRow @($value,$reveal,$copy); $row.Margin = New-TwThickness 0 6 0 0
         [void]$stack.Children.Add($row)
-        if ($method.Note) { [void]$stack.Children.Add((New-TwTextBlock $method.Note 12.5 '#AAB5C9')) }
+        if ($method.Note) { [void]$stack.Children.Add((New-TwTextBlock $method.Note 12.5 'Muted')) }
         [void]$body.Children.Add($card)
     }
     return $dialog
@@ -208,13 +213,13 @@ function Show-TwAbout {
     $issues = if ($repo) { "$repoUrl/issues" }
     $links = @((New-TwLinkButton (Get-TwText 'about.repo') $repoUrl), (New-TwLinkButton (Get-TwText 'about.issues') $issues))
     Add-TwContent (New-TwRow $links)
-    if (-not $repo) { Add-TwContent (New-TwTextBlock (Get-TwText 'about.placeholder') 12.5 '#9BA4B5') }
+    if (-not $repo) { Add-TwContent (New-TwTextBlock (Get-TwText 'about.placeholder') 12.5 'Muted') }
     Add-TwHeader (Get-TwText 'about.principles')
     foreach ($key in 'about.guard','about.privacy','about.undo') {
         $card = New-TwCard
-        $card.Child = New-TwTextBlock (Get-TwText $key) 14 '#D8E3F5'
+        $card.Child = New-TwTextBlock (Get-TwText $key) 14 'TextPrimary'
         Add-TwContent $card
     }
     Add-TwHeader (Get-TwText 'about.thanks')
-    Add-TwContent (New-TwTextBlock (Get-TwText 'about.contributors') 14 '#C9CEDA')
+    Add-TwContent (New-TwTextBlock (Get-TwText 'about.contributors') 14 'TextSecondary')
 }

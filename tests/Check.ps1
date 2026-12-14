@@ -566,9 +566,10 @@ $window = [Windows.Window]::new()
 $window.Resources = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
 $window.Style = $window.FindResource('MainWindow')
 $window.Content = $window.FindResource('Workspace').LoadContent()
-foreach ($name in 'NavList', 'ContentHost', 'LanguageButton', 'LogBox', 'BtnApplyRec', 'BtnRevertAll') {
+foreach ($name in 'NavList', 'ContentHost', 'LanguageButton', 'LogBox', 'BtnRefresh', 'BtnToggleLog', 'PageFooter') {
     if (-not $window.Content.FindName($name)) { throw $name }
 }
+if ($window.Content.FindName('BtnRevertAll')) { throw 'BtnRevertAll must not be in top bar' }
 if ($window.FontFamily.Source -notmatch '(?:^|,\s*)Segoe UI$' -or $xml.OuterXml -match 'Mica') { throw 'Windows 10 WPF fallback' }
 $window.Close()
 'PASS WPF window loaded without display'
@@ -1357,5 +1358,174 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
             $null = Get-TwTreeStats $resolved
             Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
         } catch { Write-Warning $_.Exception.Message; throw }
+    }
+}
+
+# Stage 7: Basic/Advanced levels, plain-language what/affects, cleanup summary, smooth wheel scroll, top bar, and -Screenshot isolation.
+& {
+    $ErrorActionPreference = 'Stop'
+    $savedLang = $script:TwSettings.language
+    $savedExp = $script:TwSettings.experience
+    try {
+        # 1. Level on all 126 tweaks + A2 rules + negative Test-TwCatalog checks
+        if ($script:TwCatalog.Count -ne 126) { throw "Expected 126 tweaks, got $($script:TwCatalog.Count)" }
+        $basicTweaks = @($script:TwCatalog | Where-Object { $_.Level -eq 'Basic' })
+        $advTweaks = @($script:TwCatalog | Where-Object { $_.Level -eq 'Advanced' })
+        if (($basicTweaks.Count + $advTweaks.Count) -ne 126 -or $basicTweaks.Count -lt 10) { throw 'Invalid Level split' }
+        foreach ($t in $basicTweaks) {
+            if ($t.Risk -cne 'Safe' -or $t.Appx -or $t.ConfirmOnly -or $t.NoPreset) {
+                throw "A2 violation on Basic tweak $($t.Id)"
+            }
+        }
+        $badMissing = $basicTweaks[0].Clone(); $badMissing.Remove('Level')
+        if (-not @(Test-TwCatalog @($badMissing)).Count) { throw 'Test-TwCatalog accepted missing Level' }
+        $badCaution = ($script:TwCatalog | Where-Object { $_.Risk -eq 'Caution' } | Select-Object -First 1).Clone()
+        $badCaution.Level = 'Basic'
+        if (-not @(Test-TwCatalog @($badCaution)).Count) { throw 'Test-TwCatalog accepted Basic on Caution tweak' }
+        $badExplorer = ($script:TwCatalog | Where-Object { $_.Risk -eq 'Explorer' } | Select-Object -First 1).Clone()
+        $badExplorer.Level = 'Basic'
+        if (-not @(Test-TwCatalog @($badExplorer)).Count) { throw 'Test-TwCatalog accepted Basic on Explorer tweak' }
+
+        # 2. what/affects across ru, en, kk for 126 tweaks + 12 cleanup + 12 repair (<=160 chars, no { placeholders)
+        foreach ($loc in 'ru', 'en', 'kk') {
+            $script:TwSettings.language = $loc
+            foreach ($t in $script:TwCatalog) {
+                foreach ($sfx in 'what', 'affects') {
+                    $val = Get-TwText ($t.Id + '.' + $sfx)
+                    if ([string]::IsNullOrWhiteSpace($val) -or $val.Length -gt 160 -or $val -match '[\r\n\{]') {
+                        throw "Invalid $loc $($t.Id).$sfx (len=$($val.Length))"
+                    }
+                }
+            }
+            foreach ($c in $script:TwCleanup) {
+                foreach ($sfx in 'what', 'affects') {
+                    $val = Get-TwText ('clean.' + $c.Id + '.' + $sfx)
+                    if ([string]::IsNullOrWhiteSpace($val) -or $val.Length -gt 160 -or $val -match '[\r\n\{]') {
+                        throw "Invalid $loc clean.$($c.Id).$sfx (len=$($val.Length))"
+                    }
+                }
+            }
+            foreach ($r in $script:TwRepairs) {
+                foreach ($sfx in 'what', 'affects') {
+                    $val = Get-TwText ($r.Id + '.' + $sfx)
+                    if ([string]::IsNullOrWhiteSpace($val) -or $val.Length -gt 160 -or $val -match '[\r\n\{]') {
+                        throw "Invalid $loc $($r.Id).$sfx (len=$($val.Length))"
+                    }
+                }
+            }
+        }
+        $script:TwSettings.language = 'en'
+
+        # 3. Basic recommendations subset of Basic + Select-TwTweaks Basic filter
+        $basicRec = @($script:TwCatalog | Where-Object { $_.Rec -and $_.Level -eq 'Basic' })
+        if (-not $basicRec.Count -or @($basicRec | Where-Object { $_.Level -ne 'Basic' }).Count) { throw 'Basic recommendations violated' }
+        $selectAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null).Find({
+            param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Select-TwTweaks'
+        }, $true)
+        & {
+            . ([scriptblock]::Create($selectAst.Extent.Text))
+            function Get-TwItemState([string]$Id) { 'Off' }
+            $onlyBasic = @(Select-TwTweaks -Items $script:TwCatalog -Level 'Basic')
+            if ($onlyBasic.Count -ne $basicTweaks.Count -or @($onlyBasic | Where-Object { $_.Level -ne 'Basic' }).Count) {
+                throw 'Select-TwTweaks leaked Advanced tweaks in Basic mode'
+            }
+        }
+
+        # 4. Preset in basic skips Advanced tweaks with zero setter calls
+        & {
+            . (Join-Path $app 'Changes.ps1')
+            $allOff = @{}
+            foreach ($t in $script:TwCatalog) { $allOff[$t.Id] = 'Off' }
+            $selBasic = Resolve-TwPresetSelection -PresetIds @('universal') -Catalog $script:TwCatalog -StateMap $allOff -Experience 'basic'
+            if (-not $selBasic.Tweaks.Count -or -not $selBasic.SkippedAdvanced.Count) { throw 'Basic preset resolution' }
+            if (@($selBasic.Tweaks | Where-Object { $_.Level -ne 'Basic' }).Count) { throw 'Basic preset included Advanced' }
+            $advCalls = [Collections.Generic.List[string]]::new()
+            $catById = @{}
+            foreach ($t in $script:TwCatalog) { $catById[$t.Id] = $t }
+            function Get-TwTweakState($t) { 'Off' }
+            function Test-TwAvailable($t) { $true }
+            function Get-TwRegValue($p, $n) { $script:D }
+            function Get-TwSvcStart($n) { 'Automatic' }
+            function Get-TwTaskState($k) { 'Ready' }
+            function Protect-TwBatch {}
+            function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
+                foreach ($tw in $Tweaks) {
+                    if ($tw.Level -ne 'Basic') { $advCalls.Add($tw.Id) }
+                }
+                [pscustomobject]@{ Completed = $Tweaks.Count; Failed = 0 }
+            }
+            # Even if an Advanced ID is forced into Request.Ids, Experience='basic' must filter it out
+            $req = @{ Kind = 'Preset'; Ids = @($selBasic.TweakIds + @('ui.classicmenu', 'svc.diagtrack')); Batch = $true; Experience = 'basic' }
+            $ops = @(Get-TwOperations $req)
+            $rows = @(Get-TwPlanRows $ops)
+            if (@($rows | Where-Object { $catById[$_.Id].Level -ne 'Basic' }).Count) { throw 'Basic preset plan contained Advanced row' }
+            $res = Invoke-TwConfirmedPlan $req $rows
+            if (-not $res.Success -or $advCalls.Count -ne 0) { throw "Advanced setters invoked in basic: $($advCalls -join ',')" }
+        }
+
+        # 5. Proportional wheel scroll handler: Delta 120 -> 48 px, Delta 15 -> 6 px
+        & {
+            . (Join-Path $app 'ToolsUI.ps1')
+            $d120 = Get-TwWheelScrollDelta 120
+            $d15 = Get-TwWheelScrollDelta 15
+            if ([math]::Abs([math]::Abs($d120) - 48.0) -gt 0.01 -or [math]::Abs([math]::Abs($d15) - 6.0) -gt 0.01) {
+                throw "Wheel delta math failed: d120=$d120 d15=$d15"
+            }
+            $mockSv = [pscustomobject]@{ ScrollableHeight = 500.0; VerticalOffset = 100.0; LastTarget = $null }
+            $mockSv | Add-Member -MemberType ScriptMethod -Name ScrollToVerticalOffset -Value { param($v) $this.VerticalOffset = $v; $this.LastTarget = $v }
+            $ev1 = [pscustomobject]@{ Delta = -120; Handled = $false }
+            Invoke-TwSmoothWheelScroll $mockSv $ev1
+            if (-not $ev1.Handled -or [math]::Abs($mockSv.VerticalOffset - 148.0) -gt 0.01) { throw "Scroll -120 failed: $($mockSv.VerticalOffset)" }
+            $ev2 = [pscustomobject]@{ Delta = 15; Handled = $false }
+            Invoke-TwSmoothWheelScroll $mockSv $ev2
+            if (-not $ev2.Handled -or [math]::Abs($mockSv.VerticalOffset - 142.0) -gt 0.01) { throw "Scroll +15 failed: $($mockSv.VerticalOffset)" }
+        }
+
+        # 6. Cleanup summary arithmetic and Danger defaults
+        & {
+            $dangerIds = @('recycle', 'winold', 'shader', 'npm')
+            foreach ($did in $dangerIds) {
+                $item = $script:TwCleanup | Where-Object { $_.Id -eq $did } | Select-Object -First 1
+                if (-not $item -or -not $item.Danger -or $item.Rec) { throw "Danger default violated for $did" }
+            }
+            $selMap = @{ temp = $true; chrome = $true; recycle = $false; dism = $true }
+            $sizeMap = @{ temp = [int64]100MB; chrome = [int64]250MB; recycle = [int64]500MB; dism = [int64]-1 }
+            $sum = Get-TwCleanupSummary $script:TwCleanup $selMap $sizeMap
+            if ($sum.SelectedCount -ne 3 -or $sum.TotalBytes -ne [int64]350MB -or -not $sum.HasUnknown) {
+                throw "Cleanup summary mismatch: count=$($sum.SelectedCount) bytes=$($sum.TotalBytes)"
+            }
+        }
+
+        # 7. -Screenshot writes ONLY PNGs into target folder and leaves settings/logs/backups/history untouched
+        $shotDir = Join-Path $PSScriptRoot ('tw-shots-' + [guid]::NewGuid().ToString('N'))
+        $beforeShots = @{}
+        foreach ($rel in 'config\settings.json', 'logs', 'backups', 'history') {
+            $p = Join-Path $root $rel
+            if (Test-Path -LiteralPath $p -PathType Leaf) { $beforeShots[$rel] = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+            elseif (Test-Path -LiteralPath $p -PathType Container) { $beforeShots[$rel] = @(Get-ChildItem -LiteralPath $p -Force | Sort-Object Name | ForEach-Object { "$($_.Name):$($_.Length)" }) -join '|' }
+            else { $beforeShots[$rel] = '' }
+        }
+        try {
+            $shotOut = & powershell.exe -NoProfile -STA -File (Join-Path $app 'Tweaker.ps1') -SelfTest -Screenshot $shotDir 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Screenshot SelfTest failed: $($shotOut -join '; ')" }
+            $allFiles = @(Get-ChildItem -LiteralPath $shotDir -Recurse -File)
+            if ($allFiles.Count -lt 20) { throw "Too few screenshots: $($allFiles.Count)" }
+            $nonPng = @($allFiles | Where-Object { $_.Extension -ine '.png' })
+            if ($nonPng.Count) { throw "Non-PNG files written: $($nonPng.FullName -join ', ')" }
+            foreach ($rel in 'config\settings.json', 'logs', 'backups', 'history') {
+                $p = Join-Path $root $rel
+                $after = if (Test-Path -LiteralPath $p -PathType Leaf) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+                         elseif (Test-Path -LiteralPath $p -PathType Container) { @(Get-ChildItem -LiteralPath $p -Force | Sort-Object Name | ForEach-Object { "$($_.Name):$($_.Length)" }) -join '|' }
+                         else { '' }
+                if ($after -cne $beforeShots[$rel]) { throw "Screenshot mode modified $rel" }
+            }
+        } finally {
+            if (Test-Path -LiteralPath $shotDir) { Remove-Item -LiteralPath $shotDir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+
+        'PASS Stage 7: Level/A2 rules, 150x3 what/affects, basic filter/preset mock, wheel delta, cleanup summary, top bar, -Screenshot isolation'
+    } finally {
+        $script:TwSettings.language = $savedLang
+        $script:TwSettings.experience = $savedExp
     }
 }

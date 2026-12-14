@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-No pending changes.
+## v2.1.0 — 2026-12-14
+
+### Plain-language UX and Windows 11 UI
+
+- Add Basic / Advanced experience levels (`experience` in `settings.json`, default `basic`) with a selector in Settings and a new Step 2 in the First-Run Wizard (Language → Experience Level → Mode → Review).
+- Classify all 126 tweaks with `Level = 'Basic' | 'Advanced'` (32 Basic, 94 Advanced) and enforce strict `Test-TwCatalog` rules forbidding `Basic` for non-Safe, Appx, ConfirmOnly, or NoPreset tweaks.
+- In Basic mode: show only Basic tweaks in lists and search, hide Services / Scheduled Tasks / Move Folders / O&O ShutUp10++ from navigation, collapse the bottom log behind a toggle button, scope Recommendations to Basic tweaks, and skip Advanced preset tweaks with a muted "Skipped: advanced only" note in previews.
+- Add plain-language `what` and `affects` descriptions (≤ 160 chars, jargon-free) for all 126 tweaks, 12 cleanup items, and 12 repair items in RU, EN, and KK; show them on cards with an expandable Details panel and at most 2 neutral badges.
+- Upgrade Cleanup: automatic background size calculation with a 5-minute cache, expandable "What will be deleted" target paths using environment variables (`%TEMP%`, `%LOCALAPPDATA%`, etc.), and a sticky bottom bar summarizing selected count and estimated freed space (with Danger items off by default and highlighted in yellow).
+- Remove "Revert all" from the top bar and move it into a dedicated Danger Zone card on Backup & Restore with double confirmation; place "Apply recommendations" as the primary action on Modes and Overview; simplify the top bar to Title, Search, Language, and Refresh.
+- Add proportional `PreviewMouseWheel` smooth scrolling (`0.4 px` per wheel delta, matching ~48 px per mouse notch and smooth precision touchpad input) with nested `ScrollViewer` edge handoff across all pages and dialogs.
+- Refresh the interface to a neutral dark Windows 11 design system (`#1C1C1C` / `#272727` / `#2F2F2F` / `#3A3A3A` / `#4CC2FF` / `#0067C0`) in `app/UI.xaml`, moving color brushes out of code into XAML resources, removing emoji/symbol clutter and uppercase group headers, replacing colored `%` pills with thin progress bars, grouping long lists (> 10 items) with dividers, and unifying dialog and keyboard-focus button states.
+- Add read-only `-SelfTest -Screenshot <dir>` CLI mode rendering PNGs (1240×800) via `RenderTargetBitmap` for `ru`/`en` and `basic`/`advanced` without system or config writes.
+- Pass the level and plain-language fields from the background state worker to the window, so Basic mode lists tweaks in real runs. A static check guards the projection.
 
 ## v2.0.0 — 2026-12-14
 

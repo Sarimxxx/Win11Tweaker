@@ -63,6 +63,7 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     if (-not $DeferVolumes) { $script:TwVolumes = @(Get-TwTargetVolumes) }
     $script:TwSettings = [ordered]@{
         language = Get-TwDefaultLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
+        experience = 'basic'
         targetDrive = Get-TwTargetDrive $script:TwVolumes ''
         logDir = 'logs'
         wizardCompleted = $false
@@ -87,6 +88,9 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             $saved = [IO.File]::ReadAllText($script:TwSettingsFile) | ConvertFrom-Json -ErrorAction Stop
             if ($saved.language -is [string] -and $saved.language -in 'ru', 'en', 'kk') {
                 $script:TwSettings.language = $saved.language.ToLowerInvariant()
+            }
+            if ($saved.experience -is [string] -and $saved.experience -in 'basic', 'advanced') {
+                $script:TwSettings.experience = $saved.experience.ToLowerInvariant()
             }
             if ($DeferVolumes -and $saved.targetDrive -match '^[A-Z]:$') {
                 $script:TwSettings.targetDrive = $saved.targetDrive
@@ -169,6 +173,10 @@ function Write-TwJson([string]$Path, $Value) {
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
+}
+
+function Test-TwBasicMode {
+    return (-not $script:TwSettings -or $script:TwSettings.experience -ne 'advanced')
 }
 
 function Save-TwSettings {

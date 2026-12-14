@@ -545,6 +545,12 @@ function Test-TwCatalog([object[]]$Catalog) {
         foreach ($task in @($t.Task)) {
             if ($task -match $script:TwGuardTask) { $errors += "GUARD: $($t.Id) $task" }
         }
+        if ($t.Level -isnot [string] -or $t.Level -cnotin 'Basic', 'Advanced') { $errors += (Get-TwText 'item.invalid') -f $t.Id }
+        if ($t.Level -eq 'Basic' -and ($t.Risk -cne 'Safe' -or $t.Appx -or $t.ConfirmOnly -or $t.NoPreset)) { $errors += "GUARD: $($t.Id) Level" }
+        if ($t.What -isnot [string] -or [string]::IsNullOrWhiteSpace($t.What) -or $t.What -match '[\r\n\{]' -or $t.What.Length -gt 160 -or
+            $t.Affects -isnot [string] -or [string]::IsNullOrWhiteSpace($t.Affects) -or $t.Affects -match '[\r\n\{]' -or $t.Affects.Length -gt 160) {
+            $errors += (Get-TwText 'item.invalid') -f $t.Id
+        }
         if ($t.Apply -and -not $t.Revert) { $errors += (Get-TwText 'item.noRevert') -f $t.Id }
         if ($t.Rec -and ($t.NoPreset -or $t.ConfirmOnly -or $t.Appx -or $t.Risk -in 'Caution', 'Security')) { $errors += "GUARD: $($t.Id) Rec" }
         if ($t.EnableOnly -and (-not $t.NoRevertAll -or [string]$t.Revert -notmatch '^\s*throw ')) { $errors += "GUARD: $($t.Id)" }
