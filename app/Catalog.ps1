@@ -245,7 +245,7 @@ $script:TwCatalog = @(
    Apply = { Enable-TwCloudProtection }
    Revert = { throw (Get-TwText 'guard.enableOnly') } }
 
-@{ Id = 'sec.fileext'; Cat = 'security'; Rec = $true; Risk = 'Explorer'; Level = 'Advanced'
+@{ Id = 'sec.fileext'; Cat = 'security'; Rec = $true; Risk = 'Safe'; Level = 'Basic'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Explorer'
    Why = (Get-TwText 'sec.fileext.why'); Tags = @('explorer', 'extensions')
    Name = (Get-TwText 'sec.fileext.name')

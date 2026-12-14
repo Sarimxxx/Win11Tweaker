@@ -823,7 +823,8 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     function Test-TwAvailable { $true }
     function Protect-TwBatch { $hits.Batch++; throw 'Batch reached' }
     function Invoke-TwTweakList { $hits.Write++ }
-    $probe = $valid.Clone(); $probe.Rec = $false
+    # sec.fileext is Basic; the Appx/Svc/Task probe below must be Advanced to stay valid.
+    $probe = $valid.Clone(); $probe.Rec = $false; $probe.Level = 'Advanced'
     $probe.Reg = @(New-TwRegistrySpec 'HKCU:\Software\Fixture' 'Flag' 1 0)
     $probe.Svc = @(New-TwServiceSpec 'Fixture' 'Disabled' 'Manual')
     $probe.Task = @('\Fixture'); $probe.Appx = @('Fixture')

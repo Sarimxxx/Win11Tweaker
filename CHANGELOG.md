@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v2.1.1 — 2026-12-14
+
+- Show file extensions is a Basic, recommended tweak again. It helps ordinary users spot malware disguised as documents or photos, such as `photo.jpg.exe`. It no longer restarts File Explorer automatically.
+
 ## v2.1.0 — 2026-12-14
 
 ### Plain-language UX and Windows 11 UI
