@@ -1,0 +1,39 @@
+name: PowerShell checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source files and translations
+        run: python -I -B tests/check.py
+      - name: Parse scripts and check Guard in Windows PowerShell 5.1
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Windows PowerShell required' }
+          & .\tests\Check.ps1
+      - name: Check for PSScriptAnalyzer errors
+        run: |
+          Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
+          $issues = @(Invoke-ScriptAnalyzer -Path .\app -Recurse -Severity Error -ErrorAction Stop)
+          if ($issues.Count) {
+            $issues | Format-Table ScriptName, Line, RuleName, Message -Wrap
+            throw 'PSScriptAnalyzer reported errors'
+          }
+      - name: Run read-only self-test without requesting elevation
+        run: |
+          powershell.exe -NoProfile -NonInteractive -STA -Command "& '.\app\Tweaker.ps1' -SelfTest"
+          if ($LASTEXITCODE -ne 0) { throw 'Self-test failed' }

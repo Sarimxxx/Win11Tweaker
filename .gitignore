@@ -1,0 +1,8 @@
+backups/
+logs/
+config/moves.json
+config/settings.json
+*.log
+*.tw-bak
+Thumbs.db
+desktop.ini

@@ -1,0 +1,123 @@
+"""Offline source checks. Run from the repository with Python 3.9+."""
+import argparse
+import codecs
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = [
+    ".gitattributes", ".gitignore", "README.md", "Start.bat", "LICENSE",
+    "CHANGELOG.md", ".github/ISSUE_TEMPLATE/bug_report.md",
+    "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
+    "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
+    "config/ooshutup10-claude.cfg", "tests/Check.ps1",
+]
+parser = argparse.ArgumentParser()
+parser.add_argument("--normalize", action="store_true", help="Fix only BOM and line endings in listed project files")
+args = parser.parse_args()
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit("FAIL " + message)
+
+
+def read(relative):
+    path = ROOT / relative
+    check(path.resolve() == path and path.is_file(), "missing or linked file " + relative)
+    raw = path.read_bytes()
+    text = raw.decode("utf-8-sig")
+    bom = codecs.BOM_UTF8 if path.suffix == ".ps1" else b""
+    canonical = bom + text.replace("\r\n", "\n").replace("\n", "\r\n").encode()
+    if args.normalize and raw != canonical:
+        path.write_bytes(canonical)
+        raw = path.read_bytes()
+        print("Normalized", relative)
+    check(raw == canonical and not text.startswith("\ufeff") and "\ufffd" not in text, "encoding " + relative)
+    return text.replace("\r\n", "\n")
+
+
+def check_delimiters(name, text):
+    # PowerShell parser in Check.ps1 is authoritative. This quick check also runs off Windows.
+    stack = []
+    start = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if start:
+            if line.startswith("#>" if start == "#" else start + "@"):
+                start = None
+            continue
+        if re.search(r"""@['"]\s*$""", line):
+            start = line.rstrip()[-1]
+            continue
+        if line.startswith("<#"):
+            start = "#"
+            continue
+        clean = re.sub(r"""'(?:''|[^'])*'|"(?:\x60.|[^"\x60])*"|#.*$""", "", line)
+        check(not re.search(r"\?\?|\?\.|\?\[|&&|\|\||\s\?\s|ForEach-Object\s+-Parallel", clean, re.I),
+              f"unsupported syntax {name}:{number}")
+        for symbol in clean:
+            if symbol in "{[(":
+                stack.append(symbol)
+            elif symbol in "}])":
+                check(stack and stack.pop() == {"}": "{", "]": "[", ")": "("}[symbol],
+                      f"unbalanced delimiter {name}:{number}")
+    check(not stack and not start, "unclosed delimiter or here-string " + name)
+
+
+data = {f: read(f) for f in FILES}
+print(f"PASS UTF-8, PS1 BOM, CRLF ({len(data)} files)")
+sources = {k: v for k, v in data.items() if k.endswith(".ps1")}
+for name, text in sources.items():
+    check_delimiters(name, text)
+    for func in re.findall(r"^function\s+([\w-]+)", text, re.M | re.I):
+        check(re.fullmatch(r"[A-Za-z]+-Tw\w+", func), "unexpected function name " + func)
+print("PASS delimiters, here-strings, PowerShell 5.1 syntax screen, function names")
+
+application = "\n".join(v for k, v in data.items() if k.startswith(("app/", "config/")))
+check(not re.search(r"(?i)(?<![a-z])(?:[de]:[\\/]|c:[\\/]users[\\/])|RTX 4050|ASUS TUF|GameModeX|Mem Reduct", application),
+      "machine-specific reference")
+check(not re.search(r"(?i)\b(Invoke-WebRequest|Invoke-RestMethod|DownloadFile|DownloadString|winget|Invoke-Expression)\b", application),
+      "network or external script invocation")
+check(not re.search(r"(?i)Disable\w+\s+\$true|MAPSReporting\s+Disabled|sec\.uacoff|Remove-AppxProvisionedPackage|Stop-Service\s+['" + '"' + r"]?(wuauserv|bits)", application),
+      "unsafe action")
+profile = data["config/ooshutup10-claude.cfg"]
+check(not re.search(r"^(?:S01[234]|W\d{3}|E[12]?06|E[12]2[67])\s", profile, re.M), "sensitive O&O setting")
+print("PASS path, network, protected actions and O&O screens")
+
+lang = sources["app/Lang.ps1"]
+translations = {}
+for locale in ("ru", "en"):
+    block = re.search(r"^    " + locale + r" = @\{\n(.*?)^    \}", lang, re.M | re.S)
+    check(block, "missing " + locale)
+    items = re.findall(r"^        '([^']+)' = '(.+)'$", block[1], re.M)
+    translations[locale] = dict(items)
+    check(len(items) == len(translations[locale]), "duplicate translation " + locale)
+ru, en = translations["ru"], translations["en"]
+used = set(re.findall(r"Get-TwText '([^']+)'", application))
+check(ru.keys() == en.keys() and used <= ru.keys(), "translations " + str(used - ru.keys()))
+for key in ru:
+    check(sorted(re.findall(r"\{\d[^}]*\}", ru[key])) == sorted(re.findall(r"\{\d[^}]*\}", en[key])),
+          "placeholder mismatch " + key)
+print(f"PASS RU/EN ({len(ru)} keys per language, {len(used)} used)")
+
+xml = ElementTree.fromstring(data["app/UI.xaml"])
+attr = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+controls = {e.attrib[attr] for e in xml.iter() if attr in e.attrib}
+refs = set(re.findall(r"\$ui\.(\w+)", sources["app/Tweaker.ps1"]))
+check(refs <= controls, "missing XAML controls " + str(refs - controls))
+print(f"PASS XML and named controls ({len(refs)} referenced)")
+
+for name in ("Catalog", "Cleanup", "Mover"):
+    ids = re.findall(r"@\{ Id = '([^']+)'", sources[f"app/{name}.ps1"])
+    check(ids and len(ids) == len(set(ids)), "IDs in " + name)
+    print(f"PASS {name} ({len(ids)} unique IDs)")
+ignored = set(data[".gitignore"].splitlines())
+check({"backups/", "logs/", "config/moves.json", "config/settings.json", "*.log", "*.tw-bak",
+       "Thumbs.db", "desktop.ini"} <= ignored, "missing exclusions")
+for pattern in ("*.ps1", "*.psm1", "*.bat", "*.cmd", "*.xaml", "*.md", "*.cfg", "*.json"):
+    check(pattern + " text eol=crlf" in data[".gitattributes"], "missing eol for " + pattern)
+print("PASS Git exclusions and attributes")
+for f in ("config/moves.json", "config/settings.json", "backups", "logs"):
+    if (ROOT / f).exists():
+        print("LOCAL ONLY", f)

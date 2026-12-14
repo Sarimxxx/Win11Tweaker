@@ -1,0 +1,97 @@
+﻿#requires -Version 5.1
+# Read-only modes never probe for write access or persist auto-detected defaults.
+function Get-TwTargetVolumes {
+    $volumes = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DriveType=3 AND FileSystem='NTFS'" -ErrorAction SilentlyContinue
+    $volumes | Where-Object {
+        $_.DeviceID -match '^[A-Z]:$' -and $_.DeviceID -ne $env:SystemDrive -and $null -ne $_.FreeSpace
+    } | Sort-Object -Property @{ Expression = 'FreeSpace'; Descending = $true }, DeviceID
+}
+
+function Get-TwDefaultLanguage([string]$Culture) {
+    if ($Culture -match '^(ru|kk)(-|$)') { return 'ru' }
+    return 'en'
+}
+
+function Get-TwTargetDrive($Volumes, [string]$Preferred) {
+    $drives = @($Volumes | ForEach-Object { $_.DeviceID })
+    if ($Preferred -match '^[a-z]:?$') {
+        $id = $Preferred.Substring(0, 1).ToUpperInvariant() + ':'
+        if ($drives -contains $id) { return $id }
+    }
+    if ($drives.Count) { return $drives[0] }
+    return ''
+}
+
+function Set-TwDataPaths([string]$Root) {
+    $script:TwDataRoot = $Root
+    $script:TwConfigDir = Join-Path $Root 'config'
+    $script:TwSettingsFile = Join-Path $script:TwConfigDir 'settings.json'
+    $script:TwMoveManifest = Join-Path $script:TwConfigDir 'moves.json'
+    $script:TwLogDir = Join-Path $Root $script:TwSettings.logDir
+    $script:TwBackupDir = Join-Path $Root 'backups'
+}
+
+function Initialize-TwSettings([switch]$Writable) {
+    $fallback = Join-Path $env:LOCALAPPDATA 'Win11Tweaker'
+    $script:TwVolumes = @(Get-TwTargetVolumes)
+    $script:TwSettings = [ordered]@{
+        language = Get-TwDefaultLanguage (Get-UICulture).Name
+        targetDrive = Get-TwTargetDrive $script:TwVolumes ''
+        logDir = 'logs'
+    }
+    # Keep the manifest with the settings even when the next launch is elevated.
+    $root = $script:TwRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'config\settings.json')) -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'config\moves.json')) -and
+        (Test-Path -LiteralPath (Join-Path $fallback 'config\settings.json'))) { $root = $fallback }
+    Set-TwDataPaths $root
+    if (Test-Path -LiteralPath $script:TwSettingsFile -PathType Leaf) {
+        try {
+            $saved = Get-Content -LiteralPath $script:TwSettingsFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($saved.language -is [string] -and $saved.language -in 'ru', 'en') {
+                $script:TwSettings.language = $saved.language.ToLowerInvariant()
+            }
+            $script:TwSettings.targetDrive = Get-TwTargetDrive $script:TwVolumes $saved.targetDrive
+            # Never use a relative traversal, UNC path or arbitrary absolute path from a downloaded config.
+            if ($saved.logDir -is [string] -and $saved.logDir -match '^logs(?:[\\/]([a-z0-9_-]+))*$') {
+                $script:TwSettings.logDir = $saved.logDir
+            }
+        } catch { Write-Warning (Get-TwText 'settings.invalid') }
+    }
+    Set-TwDataPaths $root
+    if (-not $Writable) { return }
+    try {
+        Initialize-TwDataFolders
+    } catch {
+        if ($root -eq $fallback) { throw }
+        Set-TwDataPaths $fallback
+        Initialize-TwDataFolders
+        Write-Warning ((Get-TwText 'settings.fallback') -f $fallback)
+    }
+}
+
+function Initialize-TwDataFolders {
+    foreach ($dir in $script:TwConfigDir, $script:TwLogDir, $script:TwBackupDir) {
+        [void][IO.Directory]::CreateDirectory($dir)
+        $probe = Join-Path $dir ([IO.Path]::GetRandomFileName())
+        $stream = [IO.File]::Open($probe, 'CreateNew', 'Write', 'None')
+        try { $stream.Flush() } finally { $stream.Dispose(); [IO.File]::Delete($probe) }
+    }
+    Save-TwSettings
+}
+
+function Write-TwJson([string]$Path, $Value) {
+    $temp = Join-Path (Split-Path -Parent $Path) ([IO.Path]::GetRandomFileName())
+    try {
+        $json = ConvertTo-Json -InputObject $Value -Depth 6 -ErrorAction Stop
+        [IO.File]::WriteAllText($temp, $json, [Text.Encoding]::UTF8)
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value) }
+        else { [IO.File]::Move($temp, $Path) }
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+function Save-TwSettings {
+    Write-TwJson $script:TwSettingsFile $script:TwSettings
+}
