@@ -11,6 +11,7 @@ FILES = [
     "CHANGELOG.md", ".github/ISSUE_TEMPLATE/bug_report.md",
     "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
     "app/Presets.ps1", "app/Repair.ps1", "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
+    "app/lang/de.ps1", "app/lang/en.ps1", "app/lang/es.ps1", "app/lang/kk.ps1", "app/lang/pt-BR.ps1", "app/lang/ru.ps1", "app/lang/tr.ps1", "app/lang/zh-CN.ps1",
     "app/Changes.ps1", "app/Health.ps1", "app/Metrics.ps1", "app/Profiles.ps1", "app/History.ps1", "app/Options.ps1",
     "app/Support.ps1", "config/donate.example.json", "app/Refresh.ps1", "app/ToolsUI.ps1", "config/app.json", "docs/Myths.md",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
@@ -101,23 +102,27 @@ check(not re.search(r"^(?:S01[234]|W\d{3}|E[12]?06|E[12]2[67])\s", profile, re.M
 print("PASS path, network, protected actions and O&O screens")
 
 lang = sources["app/Lang.ps1"]
+locales = re.findall(r"Code = '([^']+)'", lang)
+check(locales and "en" in locales and len(locales) == len(set(locales)), "TwLanguages list")
 translations = {}
-for locale in ("ru", "kk", "en"):
-    block = re.search(r"^    " + locale + r" = @\{\n(.*?)^    \}", lang, re.M | re.S)
-    check(block, "missing " + locale)
-    items = re.findall(r"^        '([^']+)' = '(.+)'$", block[1], re.M)
+for locale in locales:
+    rel = f"app/lang/{locale}.ps1"
+    check(rel in sources, "missing lang file in FILES " + rel)
+    items = re.findall(r"^    '([^']+)' = '(.+)'$", sources[rel], re.M)
     translations[locale] = dict(items)
-    check(len(items) == len(translations[locale]), "duplicate translation " + locale)
-ru, en, kk = translations["ru"], translations["en"], translations["kk"]
+    check(items and len(items) == len(translations[locale]), "duplicate or empty translation " + locale)
+en = translations["en"]
 used = set(re.findall(r"Get-TwText '([^']+)'", application))
-check(ru.keys() == en.keys() == kk.keys() and used <= ru.keys(), "translations " + str(used - ru.keys()))
-for key in ru:
-    check(sorted(re.findall(r"\{\d[^}]*\}", ru[key])) == sorted(re.findall(r"\{\d[^}]*\}", en[key])) ==
-          sorted(re.findall(r"\{\d[^}]*\}", kk[key])),
-          "placeholder mismatch " + key)
+for locale, tbl in translations.items():
+    check(tbl.keys() == en.keys(), f"translations key mismatch {locale}: extra={tbl.keys()-en.keys()} missing={en.keys()-tbl.keys()}")
+check(used <= en.keys(), "translations missing used " + str(used - en.keys()))
+for key in en:
+    en_slots = sorted(re.findall(r"\{\d[^}]*\}", en[key]))
+    for locale, tbl in translations.items():
+        check(sorted(re.findall(r"\{\d[^}]*\}", tbl[key])) == en_slots, f"placeholder mismatch {locale} {key}")
 # Lookup through metadata, table headers and menus is as necessary as direct Get-TwText calls.
-code = "\n".join(v for k, v in sources.items() if k.startswith("app/") and k != "app/Lang.ps1")
-indirect = set(re.findall(r"'([a-zA-Z0-9_.-]+)'", code)) & ru.keys()
+code = "\n".join(v for k, v in sources.items() if k.startswith("app/") and k != "app/Lang.ps1" and not k.startswith("app/lang/"))
+indirect = set(re.findall(r"'([a-zA-Z0-9_.-]+)'", code)) & en.keys()
 for prefix, suffixes in {
     "metrics.": "BootMs Processes RamBytes RunningServices Startup TempBytes",
     "plan.": "Explorer Logoff None Reboot",
@@ -125,8 +130,8 @@ for prefix, suffixes in {
 }.items():
     check(f"Get-TwText ('{prefix}' +" in code, "missing dynamic lookup " + prefix)
     indirect.update(prefix + item for item in suffixes.split())
-check(ru.keys() == used | indirect, "unreferenced or missing keys " + str(ru.keys() ^ (used | indirect)))
-print(f"PASS RU/EN/KK ({len(ru)} keys per language, {len(used)} direct, {len(indirect - used)} indirect)")
+check(en.keys() == used | indirect, "unreferenced or missing keys " + str(en.keys() ^ (used | indirect)))
+print(f"PASS {'/'.join(l.upper() for l in locales)} ({len(en)} keys per language, {len(used)} direct, {len(indirect - used)} indirect)")
 
 xml = ElementTree.fromstring(data["app/UI.xaml"])
 attr = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"

@@ -42,17 +42,20 @@ foreach ($step in $steps) {
 . (Join-Path $app 'Core.ps1')
 $script:TwSettings = [ordered]@{ language = 'en'; targetDrive = ''; logDir = 'logs' }
 Set-TwDataPaths $root
+$script:TwLangStrict = $true
 Test-TwLanguage
+$allLocales = @((Get-TwLanguages).Code)
 foreach ($key in $script:TwStrings.en.Keys) {
     $format = @([regex]::Matches($script:TwStrings.en[$key], '\{\d[^}]*\}') | ForEach-Object { $_.Value } | Sort-Object) -join ','
-    foreach ($locale in 'ru','kk') {
+    foreach ($locale in $allLocales) {
+        if ($locale -ceq 'en') { continue }
         $value = $script:TwStrings[$locale][$key]
         $slots = @([regex]::Matches($value, '\{\d[^}]*\}') | ForEach-Object { $_.Value } | Sort-Object) -join ','
         if (-not $value.Trim() -or $format -cne $slots) { throw "Translation $locale $key" }
     }
 }
-"PASS RU/EN/KK keys and placeholders ($($script:TwStrings.en.Count) each)"
-foreach ($language in 'en', 'kk', 'ru') {
+"PASS $($allLocales.Count) languages keys and placeholders ($($script:TwStrings.en.Count) each)"
+foreach ($language in $allLocales) {
     $script:TwSettings.language = $language
     . (Join-Path $app 'Catalog.ps1')
     . (Join-Path $app 'Presets.ps1')
@@ -157,7 +160,7 @@ foreach ($field in $invalidFields.Keys) {
         $fixture = @{ Os = if ($win10) { 'Win10' } else { 'Win11' }; Build = $build }
         . (Join-Path $app 'Catalog.ps1')
         $issues = @(Test-TwCatalog $script:TwCatalog)
-        if ($issues.Count -or $script:TwCatalog.Count -ne 126) { throw "Catalog $build $issues ($($script:TwCatalog.Count))" }
+        if ($issues.Count -or $script:TwCatalog.Count -ne 127) { throw "Catalog $build $issues ($($script:TwCatalog.Count))" }
         $byId = @{}
         $na = 0
         foreach ($t in $script:TwCatalog) {
@@ -216,7 +219,7 @@ foreach ($field in $invalidFields.Keys) {
         $probe.MinBuild = 1
         $probe.Os = if ($win10) { 'Win11' } else { 'Win10' }
         if ((Get-TwTweakState $probe) -ne 'NA') { throw 'OS mismatch' }
-        "PASS $($fixture.Os) $build ($na platform NA, $(126 - $na) eligible, variants and boundaries)"
+        "PASS $($fixture.Os) $build ($na platform NA, $(127 - $na) eligible, variants and boundaries)"
     }
 }
 . (Join-Path $app 'Catalog.ps1')
@@ -741,7 +744,7 @@ $beforeHash = if ($beforeExists) { (Get-FileHash -LiteralPath $settingsPath -Alg
 $presetJson = & (Join-Path $app 'Tweaker.ps1') -ListPresets -Json -Language en
 if ($LASTEXITCODE -ne 0) { throw 'ListPresets failed' }
 $presetList = @($presetJson | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ })
-if ($presetList.Count -ne 10 -or -not ($presetList | Where-Object { $_.Id -eq 'gaming' })) { throw 'ListPresets schema' }
+if ($presetList.Count -ne 11 -or -not ($presetList | Where-Object { $_.Id -eq 'gaming' }) -or -not ($presetList | Where-Object { $_.Id -eq 'simple' })) { throw 'ListPresets schema' }
 $afterExists = Test-Path -LiteralPath $settingsPath
 $afterHash = if ($afterExists) { (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash } else { '' }
 if ($beforeExists -ne $afterExists -or $beforeHash -ne $afterHash) { throw 'ListPresets modified settings.json' }
@@ -900,7 +903,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         [void][IO.Directory]::CreateDirectory((Join-Path $base 'backups'))
         & {
             $fixture = Join-Path $base 'release'
-            foreach ($dir in 'app','config','tools','docs','logs','backups','history','tests') {
+            foreach ($dir in 'app','app\lang','config','tools','docs','logs','backups','history','tests') {
                 [void][IO.Directory]::CreateDirectory((Join-Path $fixture $dir))
             }
             foreach ($file in 'Start.bat','LICENSE','README.md','CHANGELOG.md','tools/Build-Release.ps1',
@@ -911,6 +914,10 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
             $runtime = @(Get-ChildItem -LiteralPath $app -File | Where-Object { $_.Extension -in '.ps1','.xaml' })
             foreach ($file in $runtime) {
                 Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $fixture 'app')
+            }
+            $langRuntime = @(Get-ChildItem -LiteralPath (Join-Path $app 'lang') -File -Filter '*.ps1')
+            foreach ($file in $langRuntime) {
+                Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $fixture 'app\lang')
             }
             foreach ($file in 'docs/Stage5.md','backups/data','history/data','logs/data','config/settings.json',
                 'config/moves.json','tests/Check.ps1','app/private.w11t.json','local.w11t.json','app/unlisted.ps1') {
@@ -944,6 +951,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
                     $expected = @('LICENSE','README.md','Start.bat','CHANGELOG.md','docs/Myths.md','docs/Windows10.md',
                         'docs/screenshot.png','config/donate.example.json','config/app.json','config/ooshutup10-claude.cfg')
                     $expected += @($runtime | ForEach-Object { 'app/' + $_.Name })
+                    $expected += @($langRuntime | ForEach-Object { 'app/lang/' + $_.Name })
                     if ($include) { $expected += 'config/donate.json' }
                     if (Compare-Object $expected $names -CaseSensitive) { throw 'Unexpected ZIP manifest' }
                     if ($include) {
@@ -1374,11 +1382,11 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     $savedLang = $script:TwSettings.language
     $savedExp = $script:TwSettings.experience
     try {
-        # 1. Level on all 126 tweaks + A2 rules + negative Test-TwCatalog checks
-        if ($script:TwCatalog.Count -ne 126) { throw "Expected 126 tweaks, got $($script:TwCatalog.Count)" }
+        # 1. Level on all 127 tweaks + A2 rules + negative Test-TwCatalog checks
+        if ($script:TwCatalog.Count -ne 127) { throw "Expected 127 tweaks, got $($script:TwCatalog.Count)" }
         $basicTweaks = @($script:TwCatalog | Where-Object { $_.Level -eq 'Basic' })
         $advTweaks = @($script:TwCatalog | Where-Object { $_.Level -eq 'Advanced' })
-        if (($basicTweaks.Count + $advTweaks.Count) -ne 126 -or $basicTweaks.Count -lt 10) { throw 'Invalid Level split' }
+        if (($basicTweaks.Count + $advTweaks.Count) -ne 127 -or $basicTweaks.Count -lt 10) { throw 'Invalid Level split' }
         foreach ($t in $basicTweaks) {
             if ($t.Risk -cne 'Safe' -or $t.Appx -or $t.ConfirmOnly -or $t.NoPreset) {
                 throw "A2 violation on Basic tweak $($t.Id)"
@@ -1393,8 +1401,8 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         $badExplorer.Level = 'Basic'
         if (-not @(Test-TwCatalog @($badExplorer)).Count) { throw 'Test-TwCatalog accepted Basic on Explorer tweak' }
 
-        # 2. what/affects across ru, en, kk for 126 tweaks + 12 cleanup + 12 repair (<=160 chars, no { placeholders)
-        foreach ($loc in 'ru', 'en', 'kk') {
+        # 2. what/affects across all languages for 127 tweaks + 12 cleanup + 12 repair (<=160 chars, no { placeholders)
+        foreach ($loc in @((Get-TwLanguages).Code)) {
             $script:TwSettings.language = $loc
             foreach ($t in $script:TwCatalog) {
                 foreach ($sfx in 'what', 'affects') {
@@ -2193,5 +2201,134 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     } finally {
         $script:TwSettings.language = $savedLang
         $script:TwSettings.experience = $savedExp
+    }
+}
+
+# Stage 10: Modular Lang (8 languages), lazy load, culture detection, tr-TR safety, themes + WCAG contrast, simple preset + ui.textscale.
+& {
+    $ErrorActionPreference = 'Stop'
+    $savedLang = $script:TwSettings.language
+    $savedTheme = $script:TwSettings.theme
+    $savedStrict = $script:TwLangStrict
+    $savedCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        # 1. All 8 languages registered in $script:TwLanguages and no hardcoded language lists in app\
+        $langs = @(Get-TwLanguages)
+        $codes = @($langs.Code)
+        if ($codes.Count -ne 8) { throw "Expected 8 languages, got $($codes.Count)" }
+        foreach ($req in 'ru','en','kk','es','pt-BR','de','tr','zh-CN') {
+            if ($req -cnotin $codes) { throw "Missing language $req" }
+        }
+        $zhInfo = Get-TwLanguageInfo 'zh-CN'
+        if (-not $zhInfo -or $zhInfo.Font -notlike '*Microsoft YaHei UI*') { throw 'zh-CN font missing YaHei UI' }
+        foreach ($appFile in Get-ChildItem -LiteralPath $app -Filter '*.ps1' -File) {
+            $src = [IO.File]::ReadAllText($appFile.FullName)
+            if ($src -match "ValidateSet\('ru'|'ru',\s*'en',\s*'kk'|'ru','en','kk'") {
+                throw "Hardcoded language list in $($appFile.Name)"
+            }
+        }
+
+        # 2. Lazy loading: only en + selected loaded; missing key falls back to en when non-strict, throws when strict
+        Reset-TwLanguageCache
+        $script:TwLangStrict = $false
+        $script:TwSettings.language = 'de'
+        $null = Get-TwText 'nav.settings'
+        $loaded = @($script:TwStrings.Keys | Sort-Object)
+        if (($loaded -join ',') -cne 'de,en') { throw "Lazy load failed: $($loaded -join ',')" }
+        $script:TwStrings['de'].Remove('nav.settings')
+        $fallbackVal = Get-TwText 'nav.settings'
+        if ($fallbackVal -cne $script:TwStrings['en']['nav.settings']) { throw 'Fallback to en failed' }
+        $script:TwLangStrict = $true
+        Assert-TwRejected { $null = Get-TwText 'nav.settings' } 'strict missing key'
+        Reset-TwLanguageCache
+        Test-TwLanguage
+
+        # 3. Get-TwDefaultLanguage for all 10.3 cultures
+        $cultureCases = @{
+            'es-ES' = 'es'; 'es-MX' = 'es'; 'es' = 'es'
+            'pt-BR' = 'pt-BR'; 'pt-PT' = 'pt-BR'; 'pt' = 'pt-BR'
+            'de-DE' = 'de'; 'de-AT' = 'de'; 'de' = 'de'
+            'tr-TR' = 'tr'; 'tr' = 'tr'
+            'zh-CN' = 'zh-CN'; 'zh-SG' = 'zh-CN'; 'zh-Hans' = 'zh-CN'; 'zh-Hans-CN' = 'zh-CN'
+            'zh-TW' = 'en'; 'zh-Hant-TW' = 'en'
+            'ru-RU' = 'ru'; 'kk-KZ' = 'kk'; 'KK-latn-KZ' = 'kk'; 'fr-FR' = 'en'; '' = 'en'
+        }
+        foreach ($ck in $cultureCases.Keys) {
+            $got = Get-TwDefaultLanguage $ck
+            if ($got -cne $cultureCases[$ck]) { throw "Get-TwDefaultLanguage '$ck' expected '$($cultureCases[$ck])', got '$got'" }
+        }
+
+        # 4. Turkish-I (tr-TR) culture safety: catalog, presets, Guard, Get-TwText, profiles
+        [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('tr-TR')
+        $script:TwSettings.language = 'tr'
+        . (Join-Path $app 'Catalog.ps1')
+        . (Join-Path $app 'Presets.ps1')
+        if (@(Test-TwCatalog $script:TwCatalog).Count) { throw 'tr-TR Test-TwCatalog failed' }
+        if (@(Test-TwPresets $script:TwPresets $script:TwCatalog).Count) { throw 'tr-TR Test-TwPresets failed' }
+        if (-not (Test-TwProtectedValue 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' 'Start')) { throw 'tr-TR Guard failed' }
+        if (-not (Get-TwText 'nav.settings')) { throw 'tr-TR Get-TwText failed' }
+        if ((Get-TwDefaultLanguage 'tr-TR') -cne 'tr' -or (Get-TwDefaultLanguage 'en-US') -cne 'en') { throw 'tr-TR Get-TwDefaultLanguage failed' }
+        $trFile = Join-Path $env:TEMP ('tw-tr-' + [guid]::NewGuid().ToString('N') + '.w11t.json')
+        try {
+            Export-TwProfile $trFile @('simple')
+            $trBack = Import-TwProfile $trFile
+            if ($trBack.mode -cne 'simple') { throw 'tr-TR Profile round-trip failed' }
+        } finally { if (Test-Path -LiteralPath $trFile) { Remove-Item -LiteralPath $trFile -Force } }
+        [Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
+
+        # 5. Theme resolution, palette parity and WCAG >= 4.5:1 contrast check for light palette
+        if ((Resolve-TwEffectiveTheme 'system' $true $false) -cne 'light') { throw 'Theme system light' }
+        if ((Resolve-TwEffectiveTheme 'system' $false $false) -cne 'dark') { throw 'Theme system dark' }
+        if ((Resolve-TwEffectiveTheme 'dark' $true $false) -cne 'dark') { throw 'Theme dark override' }
+        if ((Resolve-TwEffectiveTheme 'light' $false $false) -cne 'light') { throw 'Theme light override' }
+        if ((Resolve-TwEffectiveTheme 'light' $true $true) -cne 'highcontrast') { throw 'Theme highcontrast' }
+        $palDark = Get-TwThemePalette 'dark'
+        $palLight = Get-TwThemePalette 'light'
+        if ((($palDark.Keys | Sort-Object) -join ',') -cne (($palLight.Keys | Sort-Object) -join ',')) { throw 'Theme palette key mismatch' }
+        if ($palLight['BgBase'] -cne '#F3F3F3' -or $palLight['Card'] -cne '#FFFFFF' -or $palLight['Accent'] -cne '#005FB8') { throw 'Light palette spec mismatch' }
+        function Get-TwContrastRatio([string]$HexA, [string]$HexB) {
+            $lum = {
+                param([string]$h)
+                $r = [Convert]::ToInt32($h.Substring(1,2), 16) / 255.0
+                $g = [Convert]::ToInt32($h.Substring(3,2), 16) / 255.0
+                $b = [Convert]::ToInt32($h.Substring(5,2), 16) / 255.0
+                $lin = { param($c) if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow(($c + 0.055) / 1.055, 2.4) } }
+                0.2126 * (& $lin $r) + 0.7152 * (& $lin $g) + 0.0722 * (& $lin $b)
+            }
+            $l1 = & $lum $HexA; $l2 = & $lum $HexB
+            $hi = [math]::Max($l1, $l2); $lo = [math]::Min($l1, $l2)
+            return ($hi + 0.05) / ($lo + 0.05)
+        }
+        foreach ($pair in @(
+            @('TextPrimary','BgBase'), @('TextPrimary','Card'), @('TextSecondary','Card'),
+            @('TextSecondary','BgBase'), @('Muted','BgBase'), @('Accent','Card'),
+            @('Accent','BgBase'), @('OnPrimary','PrimaryBg'), @('Danger','DangerBg'),
+            @('Warning','WarningBg'), @('Success','Card')
+        )) {
+            $cr = Get-TwContrastRatio $palLight[$pair[0]] $palLight[$pair[1]]
+            if ($cr -lt 4.5) { throw "Light theme contrast < 4.5: $($pair[0])/$($pair[1]) = $([math]::Round($cr, 2))" }
+        }
+
+        # 6. Preset simple and tweak ui.textscale validity
+        $ts = $script:TwCatalog | Where-Object { $_.Id -ceq 'ui.textscale' } | Select-Object -First 1
+        if (-not $ts -or $ts.Level -cne 'Basic' -or $ts.Risk -cne 'Safe' -or $ts.Reboot -cne 'Logoff' -or
+            $ts.Reg.Count -ne 1 -or $ts.Reg[0].P -cne 'HKCU:\Software\Microsoft\Accessibility' -or
+            $ts.Reg[0].N -cne 'TextScaleFactor' -or $ts.Reg[0].On -ne 125 -or $ts.Reg[0].Off -cne $script:D) {
+            throw 'Invalid ui.textscale spec'
+        }
+        $sp = Get-TwPreset 'simple'
+        if (-not $sp -or 'ui.textscale' -cnotin $sp.Tweaks) { throw 'Invalid simple preset' }
+        $catMap = @{}; foreach ($t in $script:TwCatalog) { $catMap[$t.Id] = $t }
+        foreach ($tid in $sp.Tweaks) {
+            $item = $catMap[$tid]
+            if (-not $item -or $item.Level -cne 'Basic' -or $item.Risk -cne 'Safe') { throw "simple preset non-basic/non-safe: $tid" }
+        }
+
+        'PASS Stage 10: 8 languages, lazy load, no hardcoded lists, cultures, tr-TR safety, themes + WCAG >= 4.5:1, simple preset + ui.textscale'
+    } finally {
+        [Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
+        $script:TwSettings.language = $savedLang
+        $script:TwSettings.theme = $savedTheme
+        $script:TwLangStrict = $savedStrict
     }
 }

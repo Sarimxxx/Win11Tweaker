@@ -5,12 +5,12 @@
     Preview only: -WhatIf [-Json] with -Apply, -Preset or -Revert.
     Changes: -RestorePoint -Backup -Apply Recommended -Preset gaming[,privacy] -Revert All
              -Cleanup id,id -Move id,id -Oosu
-    Overrides for this invocation: -Language ru|en|kk -TargetDrive X -Log <path>
+    Overrides for this invocation: -Language <code> -TargetDrive X -Log <path>
 #>
 param(
     [switch]$DriftCheck, [switch]$NotifyDrift, [switch]$WhatIf, [switch]$MeasureStartup, [switch]$VisibleStartup, [switch]$Status, [switch]$Json, [switch]$SelfTest, [switch]$ListPresets, [switch]$RestorePoint, [switch]$Backup, [switch]$Oosu,
     [string]$Apply, [string]$Preset, [string]$Revert, [string]$Cleanup, [string]$Move, [string]$Log, [string]$Screenshot,
-    [ValidateSet('ru', 'en', 'kk')][string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
+    [string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
 )
 
 $ErrorActionPreference = 'Continue'
@@ -350,8 +350,100 @@ $script:PendingRestart = $null
 $script:CloseAfterApply = $false
 $script:HealthReport = $null
 $script:HealthFormulaExpanded = $false
+$script:ActiveTheme = 'dark'
 
 # ------------------------------------------------------------ помощники UI
+function Set-TwAutomationName($Element, [string]$Name) {
+    if ($null -eq $Element -or -not $Name) { return }
+    [Windows.Automation.AutomationProperties]::SetName($Element, $Name)
+}
+
+function Enable-TwSwitchKeys($Control) {
+    if ($null -eq $Control) { return }
+    $Control.Add_PreviewKeyDown({
+        param($sender, $e)
+        if ($e.Key -eq [Windows.Input.Key]::Return -and $sender.IsEnabled) {
+            $e.Handled = $true
+            $peer = [Windows.Automation.Peers.CheckBoxAutomationPeer]::new($sender)
+            $pat = $peer.GetPattern([Windows.Automation.Peers.PatternInterface]::Toggle)
+            if ($pat) { $pat.Toggle() }
+        }
+    })
+}
+
+function Enable-TwDialogEsc($Dialog) {
+    if ($null -eq $Dialog) { return }
+    $Dialog.Add_PreviewKeyDown({
+        param($sender, $e)
+        if ($e.Key -eq [Windows.Input.Key]::Escape) {
+            $e.Handled = $true
+            $sender.Close()
+        }
+    })
+}
+
+function Set-TwTheme([string]$ThemeSetting = '', [switch]$NoRedraw, [switch]$ForceHighContrast) {
+    if (-not $ThemeSetting -and $script:TwSettings -and $script:TwSettings.Contains('theme')) {
+        $ThemeSetting = [string]$script:TwSettings.theme
+    }
+    if (-not $ThemeSetting) { $ThemeSetting = 'system' }
+    $isHc = [bool]$ForceHighContrast -or [Windows.SystemParameters]::HighContrast
+    $effective = Resolve-TwEffectiveTheme $ThemeSetting $null $isHc
+    $script:ActiveTheme = $effective
+    if ($script:Brushes) { $script:Brushes.Clear() }
+    if ($win -and $win.Resources) {
+        if ($effective -ceq 'highcontrast') {
+            $hcMap = [ordered]@{
+                BgBase           = [Windows.SystemColors]::WindowBrush
+                BgChrome         = [Windows.SystemColors]::ControlBrush
+                Card             = [Windows.SystemColors]::WindowBrush
+                CardHover        = [Windows.SystemColors]::ControlBrush
+                SurfaceSecondary = [Windows.SystemColors]::ControlBrush
+                SurfaceHover     = [Windows.SystemColors]::ControlLightBrush
+                SurfaceMuted     = [Windows.SystemColors]::WindowBrush
+                SurfaceSelected  = [Windows.SystemColors]::HighlightBrush
+                SurfacePressed   = [Windows.SystemColors]::ControlDarkBrush
+                Line             = [Windows.SystemColors]::WindowFrameBrush
+                TextPrimary      = [Windows.SystemColors]::WindowTextBrush
+                TextSecondary    = [Windows.SystemColors]::ControlTextBrush
+                Muted            = [Windows.SystemColors]::GrayTextBrush
+                Accent           = [Windows.SystemColors]::HighlightBrush
+                PrimaryBg        = [Windows.SystemColors]::HighlightBrush
+                PrimaryHover     = [Windows.SystemColors]::HighlightBrush
+                PrimaryPressed   = [Windows.SystemColors]::HighlightBrush
+                OnPrimary        = [Windows.SystemColors]::HighlightTextBrush
+                Danger           = [Windows.SystemColors]::HotTrackBrush
+                DangerBg         = [Windows.SystemColors]::ControlBrush
+                DangerHover      = [Windows.SystemColors]::ControlDarkBrush
+                DangerPressed    = [Windows.SystemColors]::ControlDarkBrush
+                Warning          = [Windows.SystemColors]::WindowTextBrush
+                WarningBg        = [Windows.SystemColors]::ControlBrush
+                WarningBorder    = [Windows.SystemColors]::WindowFrameBrush
+                Success          = [Windows.SystemColors]::WindowTextBrush
+            }
+            foreach ($k in $hcMap.Keys) { $win.Resources[$k] = $hcMap[$k] }
+        } else {
+            $pal = Get-TwThemePalette $effective
+            $bc = if ($script:Bc) { $script:Bc } else { [Windows.Media.BrushConverter]::new() }
+            foreach ($k in $pal.Keys) {
+                $b = $bc.ConvertFromString($pal[$k])
+                $b.Freeze()
+                $win.Resources[$k] = $b
+            }
+        }
+        $win.Background = Get-TwBrush 'BgBase'
+        $win.Foreground = Get-TwBrush 'TextPrimary'
+        if ($script:Workspace) { $script:Workspace.Background = Get-TwBrush 'BgBase' }
+    }
+    if (-not $NoRedraw -and $ui -and $ui.ContentHost) {
+        Update-TwDriftBanner
+        Update-TwRestartBanner
+        Update-TwApplyBar
+        if ($script:LastApplyResult) { Show-TwResultBanner $script:LastApplyResult }
+        Show-TwPage $script:Page
+    }
+}
+
 function Get-TwBrush([string]$Key) {
     if ($win -and $win.Resources -and $Key -notlike '#*') {
         $res = $win.TryFindResource($Key)
@@ -430,11 +522,13 @@ function New-TwMessageWindow([string]$Text, [string]$Buttons = 'OK', [string]$Ic
     else { $dlg.WindowStartupLocation = 'CenterScreen' }
     $dlg.Title = 'Win11 Tweaker'
     $dlg.Background = Get-TwBrush 'BgBase'; $dlg.Foreground = Get-TwBrush 'TextPrimary'
-    $dlg.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $langFont = Get-TwLanguageInfo $script:TwSettings.language
+    $dlg.FontFamily = [Windows.Media.FontFamily]::new($(if ($langFont -and $langFont.Font) { $langFont.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dlg.FontSize = 14; $dlg.Width = 500; $dlg.MinWidth = 380; $dlg.SizeToContent = 'Height'
     $dlg.MaxHeight = [math]::Min(540, [Windows.SystemParameters]::WorkArea.Height)
     $dlg.ResizeMode = 'NoResize'; $dlg.ShowInTaskbar = $false
     if ($win -and $win.Resources) { $dlg.Resources = $win.Resources }
+    Enable-TwDialogEsc $dlg
     $dlg.Tag = @{ Result = $(if ($Buttons -eq 'YesNo') { 'No' } else { 'OK' }) }
 
     $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
@@ -928,6 +1022,9 @@ function Update-TwTweakRowVisual([string]$Id) {
         $card.Background = if ($row.Flat) { [Windows.Media.Brushes]::Transparent } else { Get-TwBrush 'Card' }
         $card.BorderBrush = Get-TwBrush 'Line'
     }
+    if ($row.Item -and $cb) {
+        Set-TwAutomationName $cb "$($row.Item.Name) — $($st.Text)"
+    }
 }
 
 function Update-TwApplyBar {
@@ -1065,6 +1162,8 @@ function New-TwTweakRow($t, [switch]$Flat, [switch]$LastRow) {
 
     $cb = New-Object Windows.Controls.CheckBox
     $cb.Style = $win.FindResource('Switch'); $cb.VerticalAlignment = 'Center'; $cb.Tag = $t.Id
+    Enable-TwSwitchKeys $cb
+    Set-TwAutomationName $cb "$($t.Name) — $($st.Text)"
     switch ($state) {
         'On'      { $cb.IsChecked = $true }
         'Partial' { $cb.IsChecked = $null }
@@ -1369,6 +1468,7 @@ function New-TwFilterCombo([string]$Current, [object[]]$Options, [scriptblock]$O
     $cb.Padding = New-TwThickness 7 4 7 4
     $cb.FontSize = 12
     $cb.MinWidth = 118
+    if ($Options.Count -gt 0 -and $Options[0].Count -gt 1) { Set-TwAutomationName $cb ([string]$Options[0][1]) }
     foreach ($opt in $Options) {
         $ci = New-Object Windows.Controls.ComboBoxItem
         $ci.Tag = $opt[0]
@@ -1887,9 +1987,11 @@ function New-TwWizardWindow {
     $wizWin.Width = 860; $wizWin.Height = 620; $wizWin.MinWidth = 720; $wizWin.MinHeight = 520
     $wizWin.Background = Get-TwBrush 'BgBase'
     $wizWin.Foreground = Get-TwBrush 'TextPrimary'
-    $wizWin.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $wizLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $wizWin.FontFamily = [Windows.Media.FontFamily]::new($(if ($wizLangInfo -and $wizLangInfo.Font) { $wizLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $wizWin.FontSize = 14
     $wizWin.Resources = $win.Resources
+    Enable-TwDialogEsc $wizWin
 
     $suggestion = if ($script:State -and $script:State.Suggestion) { $script:State.Suggestion }
                   elseif ($script:State -and $script:State.Sys) { Get-TwPresetSuggestion -SystemInfo $script:State.Sys -GamingApps @() }
@@ -1952,6 +2054,8 @@ function New-TwWizardWindow {
         param($TargetWin, [int]$StepNum)
         $st = $TargetWin.Tag
         $st.Step = $StepNum
+        $curLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+        if ($curLangInfo -and $curLangInfo.Font) { $TargetWin.FontFamily = [Windows.Media.FontFamily]::new($curLangInfo.Font) }
         $TargetWin.Title = Get-TwText 'wizard.title'
         $st.StepLabel.Text = (Get-TwText 'wizard.step') -f $StepNum, 4
         $st.BtnSkip.Content = Get-TwText 'wizard.skip'
@@ -1966,9 +2070,9 @@ function New-TwWizardWindow {
             $st.BtnBack.Visibility = 'Collapsed'
             $st.BtnNext.Visibility = 'Visible'
             $st.BtnApply.Visibility = 'Collapsed'
-            foreach ($pair in $script:LanguageOptions) {
-                $langCode = $pair[0]
-                $isCur = ($script:TwSettings.language -eq $langCode)
+            foreach ($langInfo in Get-TwLanguages) {
+                $langCode = $langInfo.Code
+                $isCur = [string]::Equals($script:TwSettings.language, $langCode, [StringComparison]::OrdinalIgnoreCase)
                 $c = New-TwCard $(if ($isCur) { 'SurfaceSelected' } else { 'Card' })
                 if ($isCur) { $c.BorderBrush = Get-TwBrush 'Accent' }
                 $c.Cursor = [Windows.Input.Cursors]::Hand
@@ -1977,7 +2081,7 @@ function New-TwWizardWindow {
                     param($sender, $e)
                     $info = $sender.Tag
                     $newLang = $info.Code
-                    if ($script:TwSettings.language -ne $newLang) {
+                    if ($script:TwSettings.language -cne $newLang) {
                         $script:TwSettings.language = $newLang
                         if (-not $SelfTest) {
                             try { Save-TwSettings } catch {}
@@ -1993,8 +2097,17 @@ function New-TwWizardWindow {
                     & $info.Win.Tag.Render $info.Win 1
                 })
                 $g = New-TwGrid3
-                $lbl = New-TwTextBlock (Get-TwText $pair[1]) 16 'TextPrimary' 'SemiBold'
-                [Windows.Controls.Grid]::SetColumn($lbl, 1); [void]$g.Children.Add($lbl)
+                $lStack = [Windows.Controls.StackPanel]::new()
+                $lbl = New-TwTextBlock $langInfo.Display 16 'TextPrimary' 'SemiBold'
+                if ($langInfo.Font) { $lbl.FontFamily = [Windows.Media.FontFamily]::new($langInfo.Font) }
+                [void]$lStack.Children.Add($lbl)
+                if ($langInfo.Machine) {
+                    $mn = New-TwTextBlock (Get-TwText 'lang.machineNotice') 11.5 'Muted'
+                    $mn.Margin = New-TwThickness 0 2 0 0
+                    [void]$lStack.Children.Add($mn)
+                }
+                [Windows.Controls.Grid]::SetColumn($lStack, 1); [void]$g.Children.Add($lStack)
+                Set-TwAutomationName $c $langInfo.Display
                 $mk = New-TwIcon $(if ($isCur) { [char]0xECCB } else { [char]0xECCA }) 16 $(if ($isCur) { 'Accent' } else { 'Muted' })
                 [Windows.Controls.Grid]::SetColumn($mk, 2); [void]$g.Children.Add($mk)
                 $c.Child = $g
@@ -2063,6 +2176,31 @@ function New-TwWizardWindow {
                 $rc.Child = New-TwTextBlock $sug.Reason 13.5 $rsnColor 'SemiBold'
                 [void]$st.BodyHost.Children.Add($rc)
             }
+            $isSimpleSel = ($st.SelectedPreset -eq 'simple')
+            $simpleCard = New-TwCard $(if ($isSimpleSel) { 'SurfaceSelected' } else { 'Card' })
+            $simpleCard.BorderBrush = Get-TwBrush 'Accent'
+            $simpleCard.Cursor = [Windows.Input.Cursors]::Hand
+            $simpleCard.Tag = @{ Id = 'simple'; Win = $TargetWin }
+            $simpleCard.Add_MouseLeftButtonUp({
+                param($sender, $e)
+                $info = $sender.Tag
+                $info.Win.Tag.SelectedPreset = $info.Id
+                & $info.Win.Tag.Render $info.Win 3
+            })
+            $sg = New-TwGrid3
+            $sic = New-TwIcon ([char]0xE77B) 20 'Accent'
+            $sic.Margin = New-TwThickness 0 0 12 0
+            [Windows.Controls.Grid]::SetColumn($sic, 0); [void]$sg.Children.Add($sic)
+            $ssp = [Windows.Controls.StackPanel]::new()
+            [void]$ssp.Children.Add((New-TwTextBlock (Get-TwText 'wizard.simpleCardTitle') 14.5 'TextPrimary' 'SemiBold'))
+            $sd = New-TwTextBlock (Get-TwText 'wizard.simpleCardDesc') 12.5 'TextSecondary'; $sd.Margin = New-TwThickness 0 3 0 0
+            [void]$ssp.Children.Add($sd)
+            [Windows.Controls.Grid]::SetColumn($ssp, 1); [void]$sg.Children.Add($ssp)
+            $smk = New-TwIcon $(if ($isSimpleSel) { [char]0xECCB } else { [char]0xECCA }) 16 $(if ($isSimpleSel) { 'Accent' } else { 'Muted' })
+            $smk.Margin = New-TwThickness 12 0 0 0
+            [Windows.Controls.Grid]::SetColumn($smk, 2); [void]$sg.Children.Add($smk)
+            $simpleCard.Child = $sg
+            [void]$st.BodyHost.Children.Add($simpleCard)
             $iconFont = [Windows.Media.FontFamily]::new('Segoe Fluent Icons, Segoe MDL2 Assets')
             $tweakStates = if ($script:State) { $script:State.Tweaks } else { $null }
             foreach ($p in $script:TwPresets) {
@@ -2661,7 +2799,9 @@ function Show-TwStartup {
         $card = New-TwCard; $g = New-TwGrid3
         $cb = New-Object Windows.Controls.CheckBox
         $cb.Style = $win.FindResource('Switch'); $cb.VerticalAlignment = 'Center'; $cb.Margin = New-TwThickness 0 0 16 0
+        Enable-TwSwitchKeys $cb
         $cb.IsChecked = [bool]$it.Enabled; $cb.Tag = $i; $cb.IsEnabled = $script:IsAdmin -and -not (Test-TwStartupProtected $it)
+        Set-TwAutomationName $cb "$($it.Name) — $(if ($it.Enabled) { Get-TwText 'state.on' } else { Get-TwText 'state.off' })"
         $cb.Add_Click({ param($s, $e)
             $item = $script:State.Startup[[int]$s.Tag]
             Start-TwJob ((Get-TwText 'nav.startup') + ' · ' + $item.Name) 'Set-TwStartupItem $TwItem $TwEnable' @{ TwItem = $item; TwEnable = ($s.IsChecked -eq $true) } { Update-TwState } })
@@ -2726,6 +2866,7 @@ function Show-TwCleanup {
         $g = New-TwGrid3
         $cb = New-Object Windows.Controls.CheckBox; $cb.Style = $win.FindResource('Check'); $cb.Margin = New-TwThickness 0 2 14 0; $cb.VerticalAlignment = 'Top'
         $cb.IsChecked = [bool]$script:CleanSel[$c.Id]; $cb.Tag = $c.Id
+        Set-TwAutomationName $cb $c.Name
         $cb.Add_Click({ param($s, $e) $script:CleanSel[$s.Tag] = ($s.IsChecked -eq $true); Update-TwCleanupStickyBar })
         [Windows.Controls.Grid]::SetColumn($cb, 0); [void]$g.Children.Add($cb)
 
@@ -2869,6 +3010,7 @@ function Show-TwMove {
         $card = New-TwCard; $g = New-TwGrid3
         $cb = New-Object Windows.Controls.CheckBox; $cb.Style = $win.FindResource('Check'); $cb.Margin = New-TwThickness 0 0 14 0
         $cb.IsChecked = [bool]$script:MoveSel[$m.Id]; $cb.Tag = $m.Id; $cb.IsEnabled = ($state -ne 'Absent')
+        Set-TwAutomationName $cb $m.Name
         $cb.Add_Click({ param($s, $e) $script:MoveSel[$s.Tag] = ($s.IsChecked -eq $true) })
         [Windows.Controls.Grid]::SetColumn($cb, 0); [void]$g.Children.Add($cb)
         $txt = [Windows.Controls.StackPanel]::new()
@@ -3088,12 +3230,22 @@ function Show-TwPage([string]$Key) {
 
 # ------------------------------------------------------------ навигация
 function Set-TwInterfaceLanguage {
+    $langInfo = Get-TwLanguageInfo $script:TwSettings.language
+    if ($win -and $langInfo -and $langInfo.Font) {
+        $win.FontFamily = [Windows.Media.FontFamily]::new($langInfo.Font)
+    }
     $ui.BtnSupport.Content = Get-TwText 'support.nav'
     $ui.BtnSupport.Visibility = if ($script:DonationMethods.Count) { 'Visible' } else { 'Collapsed' }
     $ui.LanguageButton.Content = (Get-TwText 'tools.locale') -f $script:TwSettings.language.ToUpperInvariant()
     $ui.LanguageButton.ToolTip = Get-TwText 'tools.lang'
+    Set-TwAutomationName $ui.LanguageButton (Get-TwText 'tools.lang')
     $ui.SearchHint.Text = Get-TwText 'tools.search'
+    Set-TwAutomationName $ui.SearchBox (Get-TwText 'tools.search')
     $ui.BtnRefresh.Content = Get-TwText 'tools.refresh'
+    Set-TwAutomationName $ui.BtnRefresh (Get-TwText 'tools.refresh')
+    Set-TwAutomationName $ui.BtnSupport (Get-TwText 'support.nav')
+    Set-TwAutomationName $ui.BtnResultClose (Get-TwText 'support.close')
+    Set-TwAutomationName $ui.NavList (Get-TwText 'window.title')
     $ui.BtnCancelJob.Content = Get-TwText 'repair.cancelBtn'
     $ui.LogTitle.Text = Get-TwText 'tools.log'
     Set-TwLogExpanded ($ui.LogBox.Visibility -eq 'Visible')
@@ -3156,8 +3308,10 @@ function Set-TwInterfaceLanguage {
             $sp = [Windows.Controls.StackPanel]::new(); $sp.Orientation = 'Horizontal'
             $ic = [Windows.Controls.TextBlock]::new(); $ic.Text = [string]$n[1]; $ic.FontFamily = $iconFont
             $ic.FontSize = 13.5; $ic.Width = 24; $ic.VerticalAlignment = 'Center'
-            $lb = [Windows.Controls.TextBlock]::new(); $lb.Text = $n[2]; $lb.VerticalAlignment = 'Center'; $lb.FontSize = 12.5
+            $lb = [Windows.Controls.TextBlock]::new(); $lb.Text = $n[2]; $lb.VerticalAlignment = 'Center'; $lb.FontSize = 12.5; $lb.TextTrimming = 'CharacterEllipsis'
             [void]$sp.Children.Add($ic); [void]$sp.Children.Add($lb); $item.Content = $sp
+            $item.ToolTip = $n[2]
+            Set-TwAutomationName $item $n[2]
             [void]$ui.NavList.Items.Add($item)
         }
     }
@@ -3214,6 +3368,7 @@ if ($startGui) {
     }
     $script:TwSettings = $ready.Settings
     Set-TwDataPaths $ready.Root
+    Set-TwTheme $script:TwSettings.theme -NoRedraw
     $script:IsAdmin = -not $SelfTest -and (Test-TwAdmin)
     $script:GuiLog = $ready.Log
     if (-not $SelfTest) { Set-TwLog -File $script:GuiLog -Queue $script:Queue }
@@ -3229,7 +3384,6 @@ foreach ($c in $script:TwCleanup) { $script:CleanSel[$c.Id] = [bool]$c.Rec }
 . "$AppDir\ToolsUI.ps1"
 . "$AppDir\Support.ps1"
 . "$AppDir\Health.ps1"
-$script:LanguageOptions = @(@('ru','wizard.langRu'), @('en','wizard.langEn'), @('kk','wizard.langKk'))
 $script:DonationMethods = @(Get-TwDonationMethods)
 . "$AppDir\Options.ps1"
 $script:ModulesMs = $script:StartupWatch.ElapsedMilliseconds
@@ -3283,11 +3437,11 @@ function Export-TwScreenshots([string]$OutputDir) {
     $prevLang = $script:TwSettings.language
     $hasExp = $script:TwSettings.Contains('experience')
     $prevExp = if ($hasExp) { $script:TwSettings.experience } else { $null }
+    $prevTheme = if ($script:TwSettings.Contains('theme')) { $script:TwSettings.theme } else { 'dark' }
     $prevCleanSize = $script:CleanSize
     $prevState = $script:State
     $prevAdmin = $script:IsAdmin
     $prevPendingRestart = $script:PendingRestart
-    $levels = if ($hasExp) { @('basic', 'advanced') } else { @('default') }
     $count = 0
     try {
         $script:CleanSize = @{
@@ -3295,7 +3449,9 @@ function Export-TwScreenshots([string]$OutputDir) {
             chrome = [int64]610MB; ubisoft = [int64]0; nvapp = [int64]95MB; dism = [int64]-1
             npm = [int64]240MB; recycle = [int64]310MB; winold = [int64]0; shader = [int64]520MB
         }
-        foreach ($locale in 'ru', 'en') {
+        $script:TwSettings.experience = 'advanced'
+        foreach ($langObj in Get-TwLanguages) {
+            $locale = $langObj.Code
             $script:TwSettings.language = $locale
             . (Join-Path $AppDir 'Catalog.ps1')
             Sync-TwCustomTweaks $script:TwCatalog
@@ -3332,99 +3488,47 @@ function Export-TwScreenshots([string]$OutputDir) {
             }
             $script:State.Suggestion = Get-TwPresetSuggestion -SystemInfo $script:State.Sys -GamingApps @('Steam')
             $script:HealthReport = Get-TwHealthSampleReport
-            foreach ($lvl in $levels) {
-                if ($hasExp) { $script:TwSettings.experience = $lvl }
-                $sub = Join-Path $outRoot "$locale-$lvl"
+            foreach ($th in 'dark', 'light') {
+                $script:TwSettings.theme = $th
+                $sub = Join-Path $outRoot "$locale-$th"
                 [void][IO.Directory]::CreateDirectory($sub)
                 $script:PresetUiInit = $false
-                Set-TwLogExpanded ($lvl -eq 'advanced')
+                Set-TwTheme $th -NoRedraw
+                Set-TwLogExpanded $false
                 Set-TwInterfaceLanguage
                 Update-TwDisk
                 $ui.Banner.Visibility = 'Collapsed'
-                $navPages = @($ui.NavList.Items | Where-Object { $_.Tag })
-                foreach ($item in $navPages) {
-                    $tag = [string]$item.Tag
-                    $ui.NavList.SelectedItem = $item
+                foreach ($tag in 'overview', 'health', 'interface', 'settings') {
+                    foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq $tag) { $ui.NavList.SelectedItem = $ni; break } }
                     Show-TwPage $tag
                     Save-TwElementPng $script:Workspace (Join-Path $sub "$tag.png") 1240 800
                     $count++
                 }
-                $ui.SearchBox.Text = 'sec.fileext'
-                Show-TwPage 'search'
-                Save-TwElementPng $script:Workspace (Join-Path $sub 'search.png') 1240 800
-                $count++
-                $ui.SearchBox.Text = ''
-
-                # Stage 9 screenshots: PC Check with expanded formula and scrolled bottom cards
-                $script:IsAdmin = $true
-                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'health') { $ui.NavList.SelectedItem = $ni; break } }
-                $script:HealthFormulaExpanded = $true
-                Show-TwPage 'health'
-                Save-TwElementPng $script:Workspace (Join-Path $sub 'health-formula.png') 1240 800
-                $count++
-                $script:HealthFormulaExpanded = $false
-                Show-TwPage 'health'
-                $ui.ContentScroll.UpdateLayout()
-                $ui.ContentScroll.ScrollToEnd()
-                Save-TwElementPng $script:Workspace (Join-Path $sub 'health-bottom.png') 1240 800
-                $count++
-                $ui.ContentScroll.ScrollToTop()
-                $script:IsAdmin = $false
-
-                # Stage 8 screenshot 1: 3 pending changes with expanded "What will change" list
-                $script:IsAdmin = $true
-                $script:Pending.Clear()
-                $privBasic = @($script:TwCatalog | Where-Object { $_.Cat -eq 'privacy' -and $_.Level -eq 'Basic' } | Select-Object -First 2)
-                $extraBasic = @($script:TwCatalog | Where-Object { $_.Cat -ne 'privacy' -and $_.Level -eq 'Basic' -and $_.Reboot -in 'Reboot', 'Logoff', 'Explorer' } | Select-Object -First 1)
-                if (-not $extraBasic.Count) { $extraBasic = @($script:TwCatalog | Where-Object { $_.Cat -ne 'privacy' -and $_.Level -eq 'Basic' } | Select-Object -First 1) }
-                foreach ($pt in @($privBasic + $extraBasic)) {
-                    $curSt = Get-TwItemState $pt.Id
-                    $script:Pending[$pt.Id] = if ($curSt -eq 'On') { 'Off' } else { 'On' }
-                }
-                $script:PendingMeta = @{ Kind = 'Recommended'; Skipped = @(); HintKey = 'pending.checkHint' }
-                $script:PendingExpanded = $true
-                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'privacy') { $ui.NavList.SelectedItem = $ni; break } }
-                Show-TwPage 'privacy'
-                Update-TwApplyBar
-                Save-TwElementPng $script:Workspace (Join-Path $sub 'pending-draft.png') 1240 800
-                $count++
-                Clear-TwPending
-                $script:IsAdmin = $false
-                Update-TwApplyBar
-
-                # Stage 8 screenshot 2: persistent "Restart required" banner
-                $script:PendingRestart = [pscustomobject]@{ Mode = 'Reboot'; BootTime = '' }
-                Update-TwRestartBanner
-                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'overview') { $ui.NavList.SelectedItem = $ni; break } }
-                Show-TwPage 'overview'
-                Save-TwElementPng $script:Workspace (Join-Path $sub 'restart-banner.png') 1240 800
-                $count++
-                $script:PendingRestart = $null
-                Update-TwRestartBanner
-                Hide-TwResultBanner
-
-                $previewRows = @(
-                    [pscustomobject]@{ Id='priv.telemetry'; Type='Reg'; Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry'; Before='3'; After='0'; Reboot='Reboot' }
-                    [pscustomobject]@{ Id='sec.fileext'; Type='Reg'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\HideFileExt'; Before='1'; After='0'; Reboot='Explorer' }
-                )
-                $previewDlg = New-TwPreviewWindow $previewRows $true $false
-                try {
-                    Save-TwDialogPng $previewDlg (Join-Path $sub 'preview.png') 1240 800
-                    $count++
-                } finally { $previewDlg.Close() }
-
                 $wiz = New-TwWizardWindow
                 try {
-                    $maxStep = if ($hasExp) { 4 } else { 3 }
-                    for ($st = 1; $st -le $maxStep; $st++) {
-                        & $wiz.RenderStep $wiz.Window $st
-                        Save-TwDialogPng $wiz.Window (Join-Path $sub "wizard-step$st.png") 1240 800
-                        $count++
-                    }
+                    & $wiz.RenderStep $wiz.Window 3
+                    Save-TwDialogPng $wiz.Window (Join-Path $sub 'wizard.png') 1240 800
+                    $count++
                 } finally { $wiz.Window.Close() }
+
+                # Responsive 1000x680 and 150% scale checks on long-label & CJK locales
+                if ($locale -in 'de', 'pt-BR', 'zh-CN') {
+                    foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'overview') { $ui.NavList.SelectedItem = $ni; break } }
+                    Show-TwPage 'overview'
+                    Save-TwElementPng $script:Workspace (Join-Path $sub 'overview-1000x680.png') 1000 680
+                    $count++
+                    $script:Workspace.LayoutTransform = [Windows.Media.ScaleTransform]::new(1.5, 1.5)
+                    try {
+                        Save-TwElementPng $script:Workspace (Join-Path $sub 'overview-150pct.png') 1240 800
+                        $count++
+                    } finally {
+                        $script:Workspace.LayoutTransform = $null
+                    }
+                }
             }
         }
     } finally {
+        $script:Workspace.LayoutTransform = $null
         $script:IsAdmin = $prevAdmin
         $script:PendingRestart = $prevPendingRestart
         Clear-TwPending
@@ -3432,6 +3536,8 @@ function Export-TwScreenshots([string]$OutputDir) {
         Hide-TwResultBanner
         $script:TwSettings.language = $prevLang
         if ($hasExp) { $script:TwSettings.experience = $prevExp }
+        $script:TwSettings.theme = $prevTheme
+        Set-TwTheme $prevTheme -NoRedraw
         $script:CleanSize = $prevCleanSize
         $script:State = $prevState
         $script:HealthReport = $null
@@ -3442,6 +3548,7 @@ function Export-TwScreenshots([string]$OutputDir) {
 
 if ($SelfTest -and -not $MeasureStartup) {
     $win.Content = $script:Workspace
+    $script:TwLangStrict = $true
     Test-TwLanguage
     if (-not (Test-TwOosuProfile)) { throw (Get-TwText 'oosu.invalid') }
     if (-not (Get-TwOosuExe)) { (Get-TwText 'oosu.missing') -f $script:TwOosuSite }
@@ -3450,7 +3557,8 @@ if ($SelfTest -and -not $MeasureStartup) {
     $script:State = @{ Tweaks = @{}; Moves = @{}; Guard = @(); Startup = @(); FreeSystem = 0; SizeSystem = 0; GamingApps = @(); Suggestion = $null
         Sys = @{ Os = 'Win10'; Build = 19045; UBR = 0; Edition = 'Pro'; DisplayVersion = '22H2'; Architecture = 'x64'
                  Language = 'en-US'; DeviceType = 'Laptop'; SystemDisk = 'SSD'; RamGB = 16; HybridGpu = $true; GpuVendors = @('Intel', 'NVIDIA') } }
-    foreach ($locale in 'ru', 'en', 'kk') {
+    foreach ($langObj in Get-TwLanguages) {
+        $locale = $langObj.Code
         $script:TwSettings.language = $locale
         . (Join-Path $AppDir 'Catalog.ps1')
         Sync-TwCustomTweaks $script:TwCatalog
@@ -3553,7 +3661,7 @@ if ($SelfTest -and -not $MeasureStartup) {
         $wizTest = New-TwWizardWindow
         foreach ($step in 1, 2, 3, 4) {
             & $wizTest.RenderStep $wizTest.Window $step
-            if ($step -eq 1 -and $wizTest.Window.Tag.BodyHost.Children.Count -ne 3) { throw 'Wizard languages' }
+            if ($step -eq 1 -and $wizTest.Window.Tag.BodyHost.Children.Count -ne (Get-TwLanguages).Count) { throw 'Wizard languages' }
             if ($step -eq 2 -and $wizTest.Window.Tag.BodyHost.Children.Count -ne 2) { throw 'Wizard levels' }
             if ($step -eq 3 -and $wizTest.Window.Tag.BodyHost.Children[0].Child -isnot [Windows.Controls.TextBlock]) {
                 throw 'XAML: duplicate auto-suggest line in Wizard step 3'
@@ -3568,6 +3676,23 @@ if ($SelfTest -and -not $MeasureStartup) {
         $cautionHits = @(Select-TwTweaks -Items $script:TwCatalog -Risk 'Caution' -Sort 'NameAsc')
         $win10Hits = @(Select-TwTweaks -Items $script:TwCatalog -Os 'Win10')
         if (-not $cautionHits.Count -or -not $win10Hits.Count) { throw 'XAML: tweak filters' }
+        # Stage 10 SelfTest: live theme switching & AutomationProperties.Name
+        Set-TwTheme 'light'
+        if ($script:ActiveTheme -cne 'light' -or $win.Resources['BgBase'].Color.ToString() -cne '#FFF3F3F3') { throw 'XAML: light theme switch' }
+        Set-TwTheme 'dark'
+        if ($script:ActiveTheme -cne 'dark' -or $win.Resources['BgBase'].Color.ToString() -cne '#FF1C1C1C') { throw 'XAML: dark theme switch' }
+        Set-TwTheme 'dark' -ForceHighContrast -NoRedraw
+        if ($script:ActiveTheme -cne 'highcontrast') { throw 'XAML: high contrast theme' }
+        Set-TwTheme 'dark' -NoRedraw
+        foreach ($el in @($ui.SearchBox, $ui.LanguageButton, $ui.BtnRefresh, $ui.BtnResultClose, $ui.NavList)) {
+            if (-not [Windows.Automation.AutomationProperties]::GetName($el)) { throw "XAML: missing AutomationProperties.Name on $($el.Name)" }
+        }
+        foreach ($ni in @($ui.NavList.Items | Where-Object { $_.Tag })) {
+            if (-not [Windows.Automation.AutomationProperties]::GetName($ni)) { throw "XAML: missing AutomationProperties.Name on nav $($ni.Tag)" }
+        }
+        Show-TwPage 'interface'
+        $tsRow = $script:TweakRowControls['ui.textscale']
+        if (-not $tsRow -or -not [Windows.Automation.AutomationProperties]::GetName($tsRow.Switch)) { throw 'XAML: missing AutomationProperties.Name on ui.textscale switch' }
     }
     $script:TwSettings.language = $previousLanguage
     $script:TwSettings.experience = $previousExperience
@@ -3587,7 +3712,7 @@ if ($SelfTest -and -not $MeasureStartup) {
     $script:TwSettings.experience = $previousExperience
     $win.Close()
     (Get-TwText 'cli.summary') -f $script:TwCatalog.Count, @($script:TwCatalog | Where-Object { $_.Rec }).Count, $script:TwCleanup.Count, $script:TwMoves.Count
-    "WPF: $($ui.NavList.Items.Count) + 1 (ru, en, kk)"
+    "WPF: $($ui.NavList.Items.Count) + 1 ($((Get-TwLanguages).Code -join ', '))"
     'SelfTest: OK'
     exit 0
 }
@@ -3610,10 +3735,12 @@ function Invoke-TwRecommendedPrompt([string]$Category) {
     Update-TwApplyBar
 }
 
-function Set-TwLanguage([ValidateSet('ru','en','kk')][string]$Code) {
+function Set-TwLanguage([string]$Code) {
+    $resolved = Resolve-TwLanguageCode $Code
+    if (-not $resolved) { throw "Unknown language: $Code" }
     $old = $script:TwSettings.language
-    if ($old -eq $Code) { return }
-    $script:TwSettings.language = $Code
+    if ($old -ceq $resolved) { return }
+    $script:TwSettings.language = $resolved
     try { Save-TwSettings } catch {
         $script:TwSettings.language = $old
         [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message))
@@ -3636,11 +3763,12 @@ function Connect-TwControls {
         $menu = [Windows.Controls.ContextMenu]::new()
         $menu.PlacementTarget = $ui.LanguageButton
         $menu.Placement = 'Bottom'
-        foreach ($pair in $script:LanguageOptions) {
+        foreach ($langInfo in Get-TwLanguages) {
             $option = [Windows.Controls.MenuItem]::new()
-            $option.Header = Get-TwText $pair[1]
-            $option.Tag = $pair[0]
-            $option.IsChecked = $pair[0] -eq $script:TwSettings.language
+            $option.Header = $langInfo.Display
+            if ($langInfo.Font) { $option.FontFamily = [Windows.Media.FontFamily]::new($langInfo.Font) }
+            $option.Tag = $langInfo.Code
+            $option.IsChecked = [string]::Equals($langInfo.Code, $script:TwSettings.language, [StringComparison]::OrdinalIgnoreCase)
             $option.Add_Click({ param($sender,$e) Set-TwLanguage $sender.Tag })
             [void]$menu.Items.Add($option)
         }
@@ -3693,6 +3821,22 @@ function Connect-TwControls {
     $ui.BtnResultClose.Add_Click({ Hide-TwResultBanner })
     Enable-TwSmoothScroll $ui.ContentScroll
     Enable-TwSmoothScroll $ui.ApplyDetailsScroll
+    $win.Add_PreviewKeyDown({
+        param($sender, $e)
+        $mods = [Windows.Input.Keyboard]::Modifiers
+        if (($mods -band [Windows.Input.ModifierKeys]::Control) -and $e.Key -eq [Windows.Input.Key]::F) {
+            if ($ui -and $ui.SearchBox) {
+                $ui.SearchBox.Focus() | Out-Null
+                $ui.SearchBox.SelectAll()
+                $e.Handled = $true
+            }
+        } elseif ($e.Key -eq [Windows.Input.Key]::Escape) {
+            if ($ui -and $ui.SearchBox -and $ui.SearchBox.Text) {
+                $ui.SearchBox.Text = ''
+                $e.Handled = $true
+            }
+        }
+    })
 }
 
 # ------------------------------------------------------------ таймер: лог и задания

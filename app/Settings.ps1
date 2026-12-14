@@ -8,7 +8,11 @@ function Get-TwTargetVolumes {
 }
 
 function Get-TwDefaultLanguage([string]$Culture) {
-    if ($Culture -match '^(ru|kk)(-|$)') { return $Matches[1].ToLowerInvariant() }
+    if (-not $Culture) { return 'en' }
+    $c = $Culture.Trim().ToLowerInvariant()
+    if ($c -cmatch '^(ru|kk|es|de|tr)(-|$)') { return $Matches[1] }
+    if ($c -cmatch '^pt(-|$)') { return 'pt-BR' }
+    if ($c -cmatch '^zh-(cn|sg|hans)(-|$)') { return 'zh-CN' }
     return 'en'
 }
 
@@ -23,7 +27,11 @@ function Get-TwTargetDrive($Volumes, [string]$Preferred) {
 }
 
 function Set-TwLaunchOptions([string]$Language, [string]$TargetDrive) {
-    if ($Language) { $script:TwSettings.language = $Language.ToLowerInvariant() }
+    if ($Language) {
+        $resolvedLang = Resolve-TwLanguageCode $Language
+        if (-not $resolvedLang) { throw ((Get-TwText 'cli.unknown') -f $Language) }
+        $script:TwSettings.language = $resolvedLang
+    }
     if ($TargetDrive) {
         $selected = $TargetDrive.Substring(0, 1).ToUpperInvariant() + ':'
         if ($selected -notin @($script:TwVolumes | ForEach-Object { $_.DeviceID })) { throw ((Get-TwText 'cli.drive') -f $selected) }
@@ -58,12 +66,90 @@ function Sync-TwCustomTweaks([object[]]$Catalog) {
     )
 }
 
+function Get-TwSystemLightTheme {
+    try {
+        $v = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -ErrorAction Stop
+        return ([int]$v -eq 1)
+    } catch { return $false }
+}
+
+function Resolve-TwEffectiveTheme([string]$Setting, $SystemLight = $null, [bool]$HighContrast = $false) {
+    if ($HighContrast) { return 'highcontrast' }
+    if ($Setting -ceq 'light' -or [string]::Equals($Setting, 'light', [StringComparison]::OrdinalIgnoreCase)) { return 'light' }
+    if ($Setting -ceq 'dark' -or [string]::Equals($Setting, 'dark', [StringComparison]::OrdinalIgnoreCase)) { return 'dark' }
+    $isLight = if ($null -ne $SystemLight) { [bool]$SystemLight } else { Get-TwSystemLightTheme }
+    if ($isLight) { return 'light' }
+    return 'dark'
+}
+
+function Get-TwThemePalette([string]$EffectiveTheme) {
+    if ($EffectiveTheme -ceq 'light') {
+        return [ordered]@{
+            BgBase           = '#F3F3F3'
+            BgChrome         = '#EAEAEA'
+            Card             = '#FFFFFF'
+            CardHover        = '#F5F5F5'
+            SurfaceSecondary = '#ECECEC'
+            SurfaceHover     = '#E2E2E2'
+            SurfaceMuted     = '#F7F7F7'
+            SurfaceSelected  = '#E6F1FB'
+            SurfacePressed   = '#DCDCDC'
+            Line             = '#E5E5E5'
+            TextPrimary      = '#1A1A1A'
+            TextSecondary    = '#5D5D5D'
+            Muted            = '#595959'
+            Accent           = '#005FB8'
+            PrimaryBg        = '#005FB8'
+            PrimaryHover     = '#0052A1'
+            PrimaryPressed   = '#004488'
+            OnPrimary        = '#FFFFFF'
+            Danger           = '#B42318'
+            DangerBg         = '#FDECEC'
+            DangerHover      = '#FAD4D4'
+            DangerPressed    = '#F5BABA'
+            Warning          = '#7A4F01'
+            WarningBg        = '#FFF8E6'
+            WarningBorder    = '#D9A300'
+            Success          = '#166534'
+        }
+    }
+    return [ordered]@{
+        BgBase           = '#1C1C1C'
+        BgChrome         = '#202020'
+        Card             = '#272727'
+        CardHover        = '#2F2F2F'
+        SurfaceSecondary = '#2F2F2F'
+        SurfaceHover     = '#383838'
+        SurfaceMuted     = '#222222'
+        SurfaceSelected  = '#28323B'
+        SurfacePressed   = '#242424'
+        Line             = '#3A3A3A'
+        TextPrimary      = '#F3F3F3'
+        TextSecondary    = '#C5C5C5'
+        Muted            = '#9A9A9A'
+        Accent           = '#4CC2FF'
+        PrimaryBg        = '#0067C0'
+        PrimaryHover     = '#1975C5'
+        PrimaryPressed   = '#005A9E'
+        OnPrimary        = '#FFFFFF'
+        Danger           = '#E5484D'
+        DangerBg         = '#361E20'
+        DangerHover      = '#482528'
+        DangerPressed    = '#2B1719'
+        Warning          = '#F2C14E'
+        WarningBg        = '#332B19'
+        WarningBorder    = '#6B5623'
+        Success          = '#6CCB5F'
+    }
+}
+
 function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     $fallback = Join-Path $env:LOCALAPPDATA 'Win11Tweaker'
     $script:TwVolumes = @()
     if (-not $DeferVolumes) { $script:TwVolumes = @(Get-TwTargetVolumes) }
     $script:TwSettings = [ordered]@{
         language = Get-TwDefaultLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
+        theme = 'system'
         experience = 'basic'
         targetDrive = Get-TwTargetDrive $script:TwVolumes ''
         logDir = 'logs'
@@ -87,8 +173,13 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     if ([IO.File]::Exists($script:TwSettingsFile)) {
         try {
             $saved = [IO.File]::ReadAllText($script:TwSettingsFile) | ConvertFrom-Json -ErrorAction Stop
-            if ($saved.language -is [string] -and $saved.language -in 'ru', 'en', 'kk') {
-                $script:TwSettings.language = $saved.language.ToLowerInvariant()
+            if ($saved.language -is [string]) {
+                $resolvedSavedLang = Resolve-TwLanguageCode $saved.language
+                if ($resolvedSavedLang) { $script:TwSettings.language = $resolvedSavedLang }
+            }
+            if ($saved.theme -is [string]) {
+                $tNorm = $saved.theme.ToLowerInvariant()
+                if ($tNorm -cin 'system', 'dark', 'light') { $script:TwSettings.theme = $tNorm }
             }
             if ($saved.experience -is [string] -and $saved.experience -in 'basic', 'advanced') {
                 $script:TwSettings.experience = $saved.experience.ToLowerInvariant()

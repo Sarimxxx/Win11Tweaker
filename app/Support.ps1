@@ -103,9 +103,11 @@ function New-TwSupportWindow([object[]]$Methods) {
     $dialog.Title = Get-TwText 'support.title'
     $dialog.WindowStartupLocation = 'CenterOwner'; $dialog.Background = Get-TwBrush 'BgBase'
     $dialog.Foreground = Get-TwBrush 'TextPrimary'
-    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $supLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new($(if ($supLangInfo -and $supLangInfo.Font) { $supLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dialog.FontSize = 14
     if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dialog }
     $dialog.Width = 580; $dialog.MinWidth = 455; $dialog.MinHeight = 310
     $dialog.SizeToContent = 'Height'; $dialog.MaxHeight = [math]::Min(640, [Windows.SystemParameters]::WorkArea.Height)
     $dialog.ShowInTaskbar = $false

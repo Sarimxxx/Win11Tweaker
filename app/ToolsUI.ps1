@@ -135,9 +135,11 @@ function New-TwRiskConfirmWindow([object[]]$RiskItems) {
     $dialog.Title = Get-TwText 'risk.title'
     $dialog.Background = Get-TwBrush 'BgBase'
     $dialog.Foreground = Get-TwBrush 'TextPrimary'
-    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $prevLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new($(if ($prevLangInfo -and $prevLangInfo.Font) { $prevLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dialog.FontSize = 14
     if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dialog }
     $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
 
     $header = [Windows.Controls.StackPanel]::new(); $header.Margin = New-TwThickness 0 0 0 12
@@ -189,9 +191,11 @@ function New-TwRestartWindow([ValidateSet('Reboot', 'Logoff')][string]$Mode = 'R
     $dialog.Title = Get-TwText $titleKey
     $dialog.Background = Get-TwBrush 'BgBase'
     $dialog.Foreground = Get-TwBrush 'TextPrimary'
-    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $prevLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new($(if ($prevLangInfo -and $prevLangInfo.Font) { $prevLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dialog.FontSize = 14
     if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dialog }
     $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 18
 
     $later = New-TwButton (Get-TwText 'restart.later'); $later.IsCancel = $true; $later.IsDefault = $true
@@ -231,9 +235,11 @@ function New-TwUnsavedWindow([int]$Count) {
     $dialog.Title = Get-TwText 'unsaved.title'
     $dialog.Background = Get-TwBrush 'BgBase'
     $dialog.Foreground = Get-TwBrush 'TextPrimary'
-    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $prevLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new($(if ($prevLangInfo -and $prevLangInfo.Font) { $prevLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dialog.FontSize = 14
     if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dialog }
     $dialog.Tag = @{ Result = 'Cancel' }
 
     $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 18
@@ -264,9 +270,11 @@ function New-TwPreviewWindow([object[]]$Rows, [bool]$Batch, [bool]$Manual, [obje
     $dialog.Width = 1060; $dialog.Height = 600; $dialog.MinWidth = 750; $dialog.MinHeight = 380
     $dialog.Title = Get-TwText 'plan.title'; $dialog.Background = Get-TwBrush 'BgBase'
     $dialog.Foreground = Get-TwBrush 'TextPrimary'
-    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $prevLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new($(if ($prevLangInfo -and $prevLangInfo.Font) { $prevLangInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
     $dialog.FontSize = 14
     if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dialog }
     $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
     $header = [Windows.Controls.StackPanel]::new()
     [void]$header.Children.Add((New-TwTextBlock (Get-TwText 'plan.title') 22 'TextPrimary' 'SemiBold'))
@@ -532,6 +540,82 @@ function Show-TwSettings {
     }
     Add-TwContent $lvlGrid
 
+    $curLangInfo = Get-TwLanguageInfo $script:TwSettings.language
+    if ($curLangInfo -and $curLangInfo.Machine) {
+        $mCard = New-TwCard 'SurfaceSelected'
+        $mCard.BorderBrush = Get-TwBrush 'Accent'
+        $mRow = [Windows.Controls.DockPanel]::new()
+        $repo = Get-TwReleaseRepo
+        $contribUrl = if ($repo) { "https://github.com/$repo/blob/main/CONTRIBUTING.md#translations" } else { '' }
+        $mBtn = New-TwLinkButton (Get-TwText 'lang.machineLink') $contribUrl
+        [Windows.Controls.DockPanel]::SetDock($mBtn, 'Right')
+        [void]$mRow.Children.Add($mBtn)
+        $mTxt = New-TwTextBlock (Get-TwText 'lang.machineNotice') 13 'TextPrimary'
+        $mTxt.VerticalAlignment = 'Center'
+        [void]$mRow.Children.Add($mTxt)
+        $mCard.Child = $mRow
+        Add-TwContent $mCard
+    }
+
+    Add-TwHeader (Get-TwText 'settings.themeHeader')
+    Add-TwContent (New-TwTextBlock (Get-TwText 'settings.themeHint') 13 'TextSecondary')
+    $themeGrid = [Windows.Controls.Grid]::new(); $themeGrid.Margin = New-TwThickness 0 12 0 16
+    foreach ($ti in 0..2) { [void]$themeGrid.ColumnDefinitions.Add([Windows.Controls.ColumnDefinition]::new()) }
+    $curTheme = if ($script:TwSettings.theme -in 'system','dark','light') { $script:TwSettings.theme } else { 'system' }
+    $themeItems = @(
+        @('system', (Get-TwText 'settings.themeSystem'), (Get-TwText 'settings.themeSystemDesc')),
+        @('dark', (Get-TwText 'settings.themeDark'), (Get-TwText 'settings.themeDarkDesc')),
+        @('light', (Get-TwText 'settings.themeLight'), (Get-TwText 'settings.themeLightDesc'))
+    )
+    for ($i = 0; $i -lt 3; $i++) {
+        $ti = $themeItems[$i]
+        $isSel = ($curTheme -eq $ti[0])
+        $tc = New-TwCard $(if ($isSel) { 'SurfaceSelected' } else { 'Card' })
+        if ($isSel) { $tc.BorderBrush = Get-TwBrush 'Accent' }
+        $tc.Margin = if ($i -eq 0) { New-TwThickness 0 0 6 0 } elseif ($i -eq 1) { New-TwThickness 6 0 6 0 } else { New-TwThickness 6 0 0 0 }
+        $tc.Cursor = [Windows.Input.Cursors]::Hand
+        $tc.Focusable = $true
+        $tc.Tag = $ti[0]
+        if (Get-Command Set-TwAutomationName -ErrorAction SilentlyContinue) { Set-TwAutomationName $tc $ti[1] }
+        $onThemePick = {
+            param($sender,$e)
+            $nextTheme = [string]$sender.Tag
+            if ($script:TwSettings.theme -eq $nextTheme) { return }
+            $oldTheme = $script:TwSettings.theme
+            $script:TwSettings.theme = $nextTheme
+            if (-not $SelfTest) {
+                try { Save-TwSettings } catch {
+                    $script:TwSettings.theme = $oldTheme
+                    [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message)); return
+                }
+            }
+            Set-TwTheme $nextTheme
+        }
+        $tc.Add_MouseLeftButtonUp($onThemePick)
+        $tc.Add_KeyDown({
+            param($sender,$e)
+            if ($e.Key -in [Windows.Input.Key]::Space, [Windows.Input.Key]::Return) {
+                $e.Handled = $true
+                $nextTheme = [string]$sender.Tag
+                if ($script:TwSettings.theme -ne $nextTheme) {
+                    $oldTheme = $script:TwSettings.theme
+                    $script:TwSettings.theme = $nextTheme
+                    if (-not $SelfTest) {
+                        try { Save-TwSettings } catch { $script:TwSettings.theme = $oldTheme; return }
+                    }
+                    Set-TwTheme $nextTheme
+                }
+            }
+        })
+        $tsp = [Windows.Controls.StackPanel]::new()
+        [void]$tsp.Children.Add((New-TwTextBlock $ti[1] 14 'TextPrimary' 'SemiBold'))
+        $td = New-TwTextBlock $ti[2] 12.5 'TextSecondary'; $td.Margin = New-TwThickness 0 4 0 0
+        [void]$tsp.Children.Add($td)
+        $tc.Child = $tsp
+        [Windows.Controls.Grid]::SetColumn($tc, $i); [void]$themeGrid.Children.Add($tc)
+    }
+    Add-TwContent $themeGrid
+
     if ($script:DonationMethods.Count) {
         $reminders = [Windows.Controls.CheckBox]::new(); $reminders.Style = $win.FindResource('Check')
         $reminders.Content = Get-TwText 'support.reminders'; $reminders.IsChecked = $script:TwSettings.supportReminders
@@ -585,6 +669,7 @@ function Show-TwSettings {
     Add-TwContent (New-TwTextBlock (Get-TwText 'settings.days') 12.5 'Muted')
     $inputDays = [Windows.Controls.TextBox]::new()
     $inputDays.Text = [string]$script:TwSettings.retentionDays; $inputDays.Width = 84; $inputDays.Padding = New-TwThickness 8 6 8 6
+    if (Get-Command Set-TwAutomationName -ErrorAction SilentlyContinue) { Set-TwAutomationName $inputDays (Get-TwText 'settings.retention') }
     $inputDays.Background = Get-TwBrush 'Card'; $inputDays.Foreground = Get-TwBrush 'TextPrimary'; $inputDays.BorderBrush = Get-TwBrush 'Line'; $inputDays.CaretBrush = Get-TwBrush 'TextPrimary'
     $save = New-TwButton (Get-TwText 'settings.save'); $save.Tag = $inputDays
     $save.Add_Click({

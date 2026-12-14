@@ -10,10 +10,11 @@ $files = @(
     'app/UI.xaml','app/Catalog.ps1','app/Changes.ps1','app/Cleanup.ps1','app/Core.ps1',
     'app/Health.ps1','app/History.ps1','app/Lang.ps1','app/Metrics.ps1','app/Mover.ps1','app/Options.ps1',
     'app/Presets.ps1','app/Profiles.ps1','app/Refresh.ps1','app/Repair.ps1','app/Settings.ps1',
-    'app/Support.ps1','app/System.ps1','app/ToolsUI.ps1','app/Tweaker.ps1','app/Version.ps1'
+    'app/Support.ps1','app/System.ps1','app/ToolsUI.ps1','app/Tweaker.ps1','app/Version.ps1',
+    'app/lang/de.ps1','app/lang/en.ps1','app/lang/es.ps1','app/lang/kk.ps1','app/lang/pt-BR.ps1','app/lang/ru.ps1','app/lang/tr.ps1','app/lang/zh-CN.ps1'
 )
 if ($IncludeDonate) { $files += 'config/donate.json' }
-foreach ($relative in @('app','config','docs') + $files) {
+foreach ($relative in @('app','app/lang','config','docs') + $files) {
     $item = Get-Item -LiteralPath (Join-Path $root $relative) -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked input: $relative" }
 }

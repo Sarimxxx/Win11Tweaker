@@ -156,6 +156,20 @@ $script:TwPresets = @(
         )
     }
     @{
+        Id = 'simple'
+        Name = 'preset.simple.name'
+        Desc = 'preset.simple.desc'
+        Icon = [string][char]0xE77B
+        Os = 'Any'
+        MinBuild = 19041
+        NotOnBattery = $false
+        Conflicts = @()
+        Tweaks = @(
+            'priv.adid', 'priv.ads', 'priv.feedback', 'priv.tailoredpolicy', 'priv.notifysuggest', 'priv.settingssuggest',
+            'ui.lockscreen', 'ui.finishsetup', 'ui.recentapps', 'ui.searchhighlights', 'ui.meetnow', 'ui.textscale'
+        )
+    }
+    @{
         Id = 'custom'
         Name = 'preset.custom.name'
         Desc = 'preset.custom.desc'
@@ -240,6 +254,9 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
             }
             if ($p.Id -eq 'safe' -and $t.Risk -ne 'Safe') {
                 $errors += "PRESET: non-safe tweak in safe $tid"
+            }
+            if ($p.Id -eq 'simple' -and ($t.Risk -ne 'Safe' -or $t.Level -ne 'Basic')) {
+                $errors += "PRESET: non-basic or non-safe tweak in simple $tid"
             }
             if ($p.Id -eq 'laptop' -and $tid -eq 'perf.power') {
                 $errors += 'PRESET: perf.power in laptop'

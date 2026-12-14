@@ -1067,6 +1067,15 @@ $script:TwCatalog = @(
    Affects = (Get-TwText 'ui.verbose.affects')
    Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'VerboseStatus' 1 $D) }
 
+@{ Id = 'ui.textscale'; Cat = 'interface'; Rec = $false; Risk = 'Safe'; Level = 'Basic'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Logoff'
+   Why = (Get-TwText 'ui.textscale.why'); Tags = @('accessibility', 'font', 'text', 'simple')
+   Name = (Get-TwText 'ui.textscale.name')
+   Desc = (Get-TwText 'ui.textscale.desc')
+   What = (Get-TwText 'ui.textscale.what')
+   Affects = (Get-TwText 'ui.textscale.affects')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Microsoft\Accessibility' 'TextScaleFactor' 125 $D) }
+
 # ------------------------------------------------------------- Проводник
 @{ Id = 'exp.thispc'; Cat = 'explorer'; Rec = $true; Risk = 'Safe'; Level = 'Advanced'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Explorer'

@@ -22,11 +22,22 @@ Make one focused change per pull request. Use Windows PowerShell 5.1 Desktop, WP
 | `Os`, `MinBuild`, `MaxBuild` | Use Any, Win10 or Win11 with inclusive integer bounds. Add a read-only `Available` probe for component dependencies. |
 | `Impact` | FPS, Latency, Responsiveness, Privacy, Cleanliness, Battery or Comfort |
 | `Reboot` | None, Explorer, Logoff or Reboot |
-| `Name`, `Desc`, `Why`, `Tags` | Explain trade-offs in one line for Why. Supply a nonempty array of search terms and localized strings in `app/Lang.ps1` for ru, en and kk with identical placeholders. |
+| `Name`, `Desc`, `Why`, `Tags` | Explain trade-offs in one line for Why. Supply a nonempty array of search terms and localized strings in `app/lang/*.ps1` for all supported languages with identical placeholders. |
 
 3. Provide Test, Apply and Revert. The engine derives these from `Reg`, `Svc`, `Task` or `Appx`. In the example it compares with 0, writes 0 on apply and restores 1 on revert. A default may differ from the saved original. Use `$script:D` for a missing registry value. Custom handlers need read-only `Test` and explicit `Apply` and `Revert` blocks plus a matching `Get-TwExtraChanges` preview in `app/Changes.ps1`.
 4. Keep the item reachable by Revert all. Exercise the snapshot path in `app/History.ps1`, and route batch writes through `Protect-TwBatch`. Never bypass restore point or backup failures. Review conflicts and exclusions before changing `app/Presets.ps1`.
 5. Update `docs/Windows10.md` and the catalog counts and build fixtures in `tests/Check.ps1`. Test supported and unsupported builds, unchanged state, both directions, visible preview values, cancellation and rollback. Mock writes and assert that preview invokes zero setters. Include a failing Guard fixture and require an empty `@(Test-TwCatalog $script:TwCatalog)` for all locales. Add an Unreleased entry to `CHANGELOG.md`.
+
+## Translations
+
+UI strings live in per-language hashtables under `app/lang/<code>.ps1`, registered in `$script:TwLanguages` in `app/Lang.ps1`.
+The primary languages (`ru`, `en`, `kk`) are maintained directly; additional languages (`es`, `pt-BR`, `de`, `tr`, `zh-CN`) started from machine translation and welcome native-speaker improvements.
+
+To improve or add a translation:
+1. Edit the corresponding `app/lang/<code>.ps1` file (keep UTF-8 with BOM and CRLF).
+2. Keep every key and every format placeholder (`{0}`, `{1}`, ...) identical to `app/lang/en.ps1`.
+3. Keep `*.what` and `*.affects` entries concise (up to 160 characters, no `{` placeholders) and plain-language.
+4. Run `python -I -B tests/check.py` and `powershell.exe -NoProfile -File tests\Check.ps1` before opening a pull request.
 
 ## Local checks
 

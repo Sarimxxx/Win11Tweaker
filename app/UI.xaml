@@ -6,6 +6,7 @@
     <SolidColorBrush x:Key="Card" Color="#272727"/>
     <SolidColorBrush x:Key="CardHover" Color="#2F2F2F"/>
     <SolidColorBrush x:Key="SurfaceSecondary" Color="#2F2F2F"/>
+    <SolidColorBrush x:Key="SurfaceHover" Color="#383838"/>
     <SolidColorBrush x:Key="SurfaceMuted" Color="#222222"/>
     <SolidColorBrush x:Key="SurfaceSelected" Color="#28323B"/>
     <SolidColorBrush x:Key="SurfacePressed" Color="#242424"/>
@@ -17,6 +18,7 @@
     <SolidColorBrush x:Key="PrimaryBg" Color="#0067C0"/>
     <SolidColorBrush x:Key="PrimaryHover" Color="#1975C5"/>
     <SolidColorBrush x:Key="PrimaryPressed" Color="#005A9E"/>
+    <SolidColorBrush x:Key="OnPrimary" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="Danger" Color="#E5484D"/>
     <SolidColorBrush x:Key="DangerBg" Color="#361E20"/>
     <SolidColorBrush x:Key="DangerHover" Color="#482528"/>
@@ -27,10 +29,10 @@
     <SolidColorBrush x:Key="Success" Color="#6CCB5F"/>
 
     <Style x:Key="MainWindow" TargetType="Window">
-      <Setter Property="MinWidth" Value="1020"/>
+      <Setter Property="MinWidth" Value="960"/>
       <Setter Property="MinHeight" Value="640"/>
-      <Setter Property="Background" Value="{StaticResource BgBase}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource BgBase}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
       <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI"/>
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="UseLayoutRounding" Value="True"/>
@@ -39,9 +41,9 @@
 
     <!-- Buttons: hover, pressed, disabled, keyboard focus -->
     <Style x:Key="Btn" TargetType="Button">
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-      <Setter Property="Background" Value="{StaticResource SurfaceSecondary}"/>
-      <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource SurfaceSecondary}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
       <Setter Property="FontSize" Value="13.5"/>
       <Setter Property="Padding" Value="14,7"/>
       <Setter Property="Margin" Value="8,0,0,0"/>
@@ -56,13 +58,13 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="b" Property="Background" Value="#383838"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource SurfaceHover}"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource SurfacePressed}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource SurfacePressed}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="b" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -75,9 +77,9 @@
     </Style>
 
     <Style x:Key="BtnAccent" TargetType="Button" BasedOn="{StaticResource Btn}">
-      <Setter Property="Background" Value="{StaticResource PrimaryBg}"/>
-      <Setter Property="BorderBrush" Value="{StaticResource PrimaryBg}"/>
-      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="Background" Value="{DynamicResource PrimaryBg}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBg}"/>
+      <Setter Property="Foreground" Value="{DynamicResource OnPrimary}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -88,15 +90,15 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource PrimaryHover}"/>
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource PrimaryHover}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource PrimaryHover}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource PrimaryHover}"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource PrimaryPressed}"/>
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource PrimaryPressed}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource PrimaryPressed}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource PrimaryPressed}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="b" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -109,9 +111,9 @@
     </Style>
 
     <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource Btn}">
-      <Setter Property="Background" Value="{StaticResource DangerBg}"/>
-      <Setter Property="BorderBrush" Value="{StaticResource Danger}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource DangerBg}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Danger}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -121,13 +123,13 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource DangerHover}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource DangerHover}"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource DangerPressed}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource DangerPressed}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="b" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -147,18 +149,18 @@
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
             <Grid Width="44" Height="22">
-              <Border x:Name="track" CornerRadius="11" Background="#272727" BorderBrush="#9A9A9A" BorderThickness="1"/>
-              <Ellipse x:Name="knob" Width="14" Height="14" Fill="#C5C5C5" HorizontalAlignment="Left" Margin="4,0,0,0"/>
+              <Border x:Name="track" CornerRadius="11" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Muted}" BorderThickness="1"/>
+              <Ellipse x:Name="knob" Width="14" Height="14" Fill="{DynamicResource TextSecondary}" HorizontalAlignment="Left" Margin="4,0,0,0"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="track" Property="Background" Value="#333333"/>
-                <Setter TargetName="knob" Property="Fill" Value="#F3F3F3"/>
+                <Setter TargetName="track" Property="Background" Value="{DynamicResource CardHover}"/>
+                <Setter TargetName="knob" Property="Fill" Value="{DynamicResource TextPrimary}"/>
               </Trigger>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="track" Property="Background" Value="{StaticResource PrimaryBg}"/>
-                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource PrimaryBg}"/>
-                <Setter TargetName="knob" Property="Fill" Value="#FFFFFF"/>
+                <Setter TargetName="track" Property="Background" Value="{DynamicResource PrimaryBg}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource PrimaryBg}"/>
+                <Setter TargetName="knob" Property="Fill" Value="{DynamicResource OnPrimary}"/>
                 <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
                 <Setter TargetName="knob" Property="Margin" Value="0,0,4,0"/>
               </Trigger>
@@ -167,18 +169,18 @@
                   <Condition Property="IsChecked" Value="True"/>
                   <Condition Property="IsMouseOver" Value="True"/>
                 </MultiTrigger.Conditions>
-                <Setter TargetName="track" Property="Background" Value="{StaticResource PrimaryHover}"/>
-                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource PrimaryHover}"/>
+                <Setter TargetName="track" Property="Background" Value="{DynamicResource PrimaryHover}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource PrimaryHover}"/>
               </MultiTrigger>
               <Trigger Property="IsChecked" Value="{x:Null}">
-                <Setter TargetName="track" Property="Background" Value="{StaticResource WarningBg}"/>
-                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource Warning}"/>
-                <Setter TargetName="knob" Property="Fill" Value="{StaticResource Warning}"/>
+                <Setter TargetName="track" Property="Background" Value="{DynamicResource WarningBg}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource Warning}"/>
+                <Setter TargetName="knob" Property="Fill" Value="{DynamicResource Warning}"/>
                 <Setter TargetName="knob" Property="HorizontalAlignment" Value="Center"/>
                 <Setter TargetName="knob" Property="Margin" Value="0"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="track" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
@@ -192,7 +194,7 @@
 
     <!-- Standard CheckBox -->
     <Style x:Key="Check" TargetType="CheckBox">
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
       <Setter Property="FontSize" Value="13.5"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -200,7 +202,7 @@
 
     <!-- Navigation -->
     <Style x:Key="Nav" TargetType="ListBoxItem">
-      <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
       <Setter Property="Padding" Value="10,2.5"/>
       <Setter Property="Margin" Value="0,0.5"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -210,23 +212,23 @@
           <ControlTemplate TargetType="ListBoxItem">
             <Border x:Name="b" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
               <Grid>
-                <Border x:Name="pill" Width="3" Height="14" CornerRadius="1.5" Background="{StaticResource Accent}"
+                <Border x:Name="pill" Width="3" Height="14" CornerRadius="1.5" Background="{DynamicResource Accent}"
                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-8,0,0,0" Visibility="Collapsed"/>
                 <ContentPresenter/>
               </Grid>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource Card}"/>
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource Card}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
               </Trigger>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource SurfaceSecondary}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource SurfaceSecondary}"/>
                 <Setter TargetName="pill" Property="Visibility" Value="Visible"/>
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -235,7 +237,7 @@
     </Style>
 
     <Style x:Key="NavHeader" TargetType="ListBoxItem">
-      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Padding" Value="10,7,6,2"/>
@@ -253,15 +255,15 @@
     </Style>
 
     <Style TargetType="ToolTip">
-      <Setter Property="Background" Value="{StaticResource SurfaceSecondary}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-      <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+      <Setter Property="Background" Value="{DynamicResource SurfaceSecondary}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
       <Setter Property="Padding" Value="10,8"/>
     </Style>
 
     <Style TargetType="ComboBoxItem">
-      <Setter Property="Background" Value="{StaticResource Card}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
       <Setter Property="Padding" Value="10,6"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
@@ -272,10 +274,10 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsHighlighted" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource SurfaceSecondary}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource SurfaceSecondary}"/>
               </Trigger>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{StaticResource SurfaceSelected}"/>
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource SurfaceSelected}"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -284,9 +286,9 @@
     </Style>
 
     <Style TargetType="ComboBox">
-      <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-      <Setter Property="Background" Value="{StaticResource Card}"/>
-      <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="10,5,26,5"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -299,7 +301,7 @@
                             IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                 <ToggleButton.Template>
                   <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="bd" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}"
+                    <Border x:Name="bd" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}"
                             BorderThickness="1" CornerRadius="4">
                       <Grid>
                         <Grid.ColumnDefinitions>
@@ -307,17 +309,21 @@
                           <ColumnDefinition Width="24"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="1" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                   FontSize="10" Foreground="{StaticResource TextSecondary}"
+                                   FontSize="10" Foreground="{DynamicResource TextSecondary}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                       </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="bd" Property="Background" Value="{StaticResource SurfaceSecondary}"/>
+                        <Setter TargetName="bd" Property="Background" Value="{DynamicResource SurfaceSecondary}"/>
                       </Trigger>
                       <Trigger Property="IsChecked" Value="True">
-                        <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                        <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                       </Trigger>
+                      <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="True">
+                        <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
+                      </DataTrigger>
                     </ControlTemplate.Triggers>
                   </ControlTemplate>
                 </ToggleButton.Template>
@@ -328,7 +334,7 @@
                                 Margin="10,4,26,4" VerticalAlignment="Center" HorizontalAlignment="Left"/>
               <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
                      AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
-                <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}"
+                <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}"
                         BorderThickness="1" CornerRadius="4" Margin="0,2,0,0"
                         MinWidth="{TemplateBinding ActualWidth}" MaxHeight="280">
                   <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -344,25 +350,25 @@
 
     <!-- Keep the layout deferred until the main window has painted the localized status. -->
     <DataTemplate x:Key="Workspace">
-      <Grid Background="{StaticResource BgBase}">
+      <Grid Background="{DynamicResource BgBase}">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="236"/>
+          <ColumnDefinition Width="220"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
         <!-- Left Navigation Rail -->
-        <Border Grid.Column="0" Background="{StaticResource BgChrome}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+        <Border Grid.Column="0" Background="{DynamicResource BgChrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
           <DockPanel Margin="12,12,12,12">
             <StackPanel DockPanel.Dock="Top" Margin="6,0,0,8">
-              <TextBlock Text="Win11 Tweaker" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
-              <TextBlock x:Name="SubTitle" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0"/>
+              <TextBlock Text="Win11 Tweaker" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+              <TextBlock x:Name="SubTitle" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0"/>
             </StackPanel>
-            <Border DockPanel.Dock="Bottom" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
                     CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
               <StackPanel>
-                <TextBlock x:Name="DiskLabel" Foreground="{StaticResource Muted}" FontSize="12"/>
-                <TextBlock x:Name="DiskText" Text="…" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,2,0,6" TextWrapping="Wrap"/>
-                <ProgressBar x:Name="DiskBar" Height="4" Maximum="100" Background="{StaticResource Line}" Foreground="{StaticResource Accent}" BorderThickness="0"/>
+                <TextBlock x:Name="DiskLabel" Foreground="{DynamicResource Muted}" FontSize="12"/>
+                <TextBlock x:Name="DiskText" Text="…" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,6" TextWrapping="Wrap"/>
+                <ProgressBar x:Name="DiskBar" Height="4" Maximum="100" Background="{DynamicResource Line}" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
               </StackPanel>
             </Border>
             <Button x:Name="BtnSupport" DockPanel.Dock="Bottom" Style="{StaticResource Btn}"
@@ -392,40 +398,40 @@
               <Button x:Name="BtnRefresh" DockPanel.Dock="Right" Style="{StaticResource Btn}" VerticalAlignment="Center"/>
               <Button x:Name="LanguageButton" DockPanel.Dock="Right" Style="{StaticResource Btn}" MinWidth="60"
                       VerticalAlignment="Center" FontWeight="SemiBold"/>
-              <Border DockPanel.Dock="Right" Background="{StaticResource Card}" CornerRadius="4" BorderBrush="{StaticResource Line}"
-                      BorderThickness="1" Width="220" Height="34">
+              <Border DockPanel.Dock="Right" Background="{DynamicResource Card}" CornerRadius="4" BorderBrush="{DynamicResource Line}"
+                      BorderThickness="1" Width="190" Height="34">
                 <Grid>
-                  <TextBlock x:Name="SearchHint" Foreground="{StaticResource Muted}" FontSize="13" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                  <TextBox x:Name="SearchBox" Background="Transparent" Foreground="{StaticResource TextPrimary}" FontSize="13.5" BorderThickness="0" CaretBrush="{StaticResource TextPrimary}"
+                  <TextBlock x:Name="SearchHint" Foreground="{DynamicResource Muted}" FontSize="13" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox x:Name="SearchBox" Background="Transparent" Foreground="{DynamicResource TextPrimary}" FontSize="13.5" BorderThickness="0" CaretBrush="{DynamicResource TextPrimary}"
                            VerticalContentAlignment="Center" Padding="8,0"/>
                 </Grid>
               </Border>
-              <TextBlock x:Name="PageTitle" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+              <TextBlock x:Name="PageTitle" FontSize="28" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
             </DockPanel>
-            <TextBlock x:Name="PageHint" Grid.Row="1" FontSize="14" Foreground="{StaticResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            <TextBlock x:Name="PageHint" Grid.Row="1" FontSize="14" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
           </Grid>
 
           <!-- Banners -->
           <StackPanel Grid.Row="1">
-            <Border x:Name="DriftBanner" Margin="24,0,24,12" Background="{StaticResource SurfaceSelected}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Padding="12,8" Visibility="Collapsed">
+            <Border x:Name="DriftBanner" Margin="24,0,24,12" Background="{DynamicResource SurfaceSelected}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="8" Padding="12,8" Visibility="Collapsed">
               <DockPanel>
                 <Button x:Name="DriftRestore" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}"/>
-                <TextBlock x:Name="DriftText" FontSize="13.5" TextWrapping="Wrap" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DriftText" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
               </DockPanel>
             </Border>
-            <Border x:Name="Banner" Margin="24,0,24,12" Background="{StaticResource WarningBg}" BorderBrush="{StaticResource WarningBorder}" BorderThickness="1"
+            <Border x:Name="Banner" Margin="24,0,24,12" Background="{DynamicResource WarningBg}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
                     CornerRadius="8" Padding="12,8" Visibility="Collapsed">
-              <TextBlock x:Name="BannerText" FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource Warning}"/>
+              <TextBlock x:Name="BannerText" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Warning}"/>
             </Border>
-            <Border x:Name="RestartBanner" Margin="24,0,24,12" Background="{StaticResource WarningBg}" BorderBrush="{StaticResource WarningBorder}" BorderThickness="1"
+            <Border x:Name="RestartBanner" Margin="24,0,24,12" Background="{DynamicResource WarningBg}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
                     CornerRadius="8" Padding="12,8" Visibility="Collapsed">
               <DockPanel>
                 <Button x:Name="BtnRestartNow" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}" Margin="12,0,0,0"/>
-                <TextBlock x:Name="RestartText" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource Warning}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="RestartText" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource Warning}" VerticalAlignment="Center"/>
               </DockPanel>
             </Border>
-            <Border x:Name="ResultBanner" Margin="24,0,24,12" Background="{StaticResource SurfaceSelected}" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+            <Border x:Name="ResultBanner" Margin="24,0,24,12" Background="{DynamicResource SurfaceSelected}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
                     CornerRadius="8" Padding="12,8" Visibility="Collapsed">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -434,8 +440,8 @@
                   <Button x:Name="BtnResultClose" Style="{StaticResource Btn}" Padding="8,4" FontSize="12.5" Content="×"/>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock x:Name="ResultText" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource TextPrimary}"/>
-                  <TextBlock x:Name="ResultDetail" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,0" Visibility="Collapsed"/>
+                  <TextBlock x:Name="ResultText" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}"/>
+                  <TextBlock x:Name="ResultDetail" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0" Visibility="Collapsed"/>
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -448,7 +454,7 @@
 
           <!-- Sticky Apply Bar & Page Footer -->
           <StackPanel Grid.Row="3">
-            <Border x:Name="ApplyBar" Background="{StaticResource Card}" BorderBrush="{StaticResource Accent}" BorderThickness="0,1,0,0"
+            <Border x:Name="ApplyBar" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Accent}" BorderThickness="0,1,0,0"
                     Padding="24,10,24,10" Visibility="Collapsed">
               <StackPanel>
                 <DockPanel>
@@ -458,28 +464,28 @@
                   </StackPanel>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock x:Name="ApplyCountText" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
-                      <Button x:Name="BtnApplyDetails" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Accent}"
+                      <TextBlock x:Name="ApplyCountText" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                      <Button x:Name="BtnApplyDetails" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Accent}"
                               FontSize="13" Padding="4,2" Margin="10,0,0,0" Cursor="Hand" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <TextBlock x:Name="ApplyHintText" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,0"
+                    <TextBlock x:Name="ApplyHintText" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0"
                                TextWrapping="Wrap" Visibility="Collapsed"/>
                   </StackPanel>
                 </DockPanel>
-                <Border x:Name="ApplyDetailsWrap" Visibility="Collapsed" Margin="0,8,0,0" Background="{StaticResource SurfaceMuted}"
-                        BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,8">
+                <Border x:Name="ApplyDetailsWrap" Visibility="Collapsed" Margin="0,8,0,0" Background="{DynamicResource SurfaceMuted}"
+                        BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,8">
                   <ScrollViewer x:Name="ApplyDetailsScroll" MaxHeight="160" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="ApplyDetailsList"/>
                   </ScrollViewer>
                 </Border>
               </StackPanel>
             </Border>
-            <Border x:Name="PageFooter" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0"
+            <Border x:Name="PageFooter" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
                     Padding="24,12,24,12" Visibility="Collapsed"/>
           </StackPanel>
 
           <!-- Bottom Status & Collapsible Log -->
-          <Border Grid.Row="4" Background="{StaticResource BgChrome}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+          <Border Grid.Row="4" Background="{DynamicResource BgChrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
             <DockPanel Margin="24,8,24,8">
               <Grid DockPanel.Dock="Top" Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>
@@ -489,13 +495,13 @@
                   <ColumnDefinition Width="Auto"/>
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="LogTitle" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="{StaticResource Muted}" FontSize="12" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <ProgressBar x:Name="Progress" Grid.Column="2" Height="4" Maximum="100" Background="{StaticResource Line}" Foreground="{StaticResource Accent}" BorderThickness="0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="LogTitle" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <ProgressBar x:Name="Progress" Grid.Column="2" Height="4" Maximum="100" Background="{DynamicResource Line}" Foreground="{DynamicResource Accent}" BorderThickness="0" VerticalAlignment="Center"/>
                 <Button x:Name="BtnCancelJob" Grid.Column="3" Style="{StaticResource BtnDanger}" Padding="10,3" Margin="10,0,0,0" FontSize="12" Visibility="Collapsed"/>
                 <Button x:Name="BtnToggleLog" Grid.Column="4" Style="{StaticResource Btn}" Padding="10,3" Margin="10,0,0,0" FontSize="12"/>
               </Grid>
-              <TextBox x:Name="LogBox" Height="130" IsReadOnly="True" Background="Transparent" Foreground="{StaticResource TextSecondary}" BorderThickness="0"
+              <TextBox x:Name="LogBox" Height="130" IsReadOnly="True" Background="Transparent" Foreground="{DynamicResource TextSecondary}" BorderThickness="0"
                        FontFamily="Cascadia Mono, Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap"
                        HorizontalScrollBarVisibility="Auto" Margin="0,4,0,0"/>
             </DockPanel>
