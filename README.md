@@ -12,7 +12,7 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 [Quick start](#quick-start) · [Modes](#modes) · [CLI](#command-line) · [Rollback](#rollback) · [Русский](#русский) · [Қазақша](#қазақша)
 
-![Screenshot placeholder showing the four steps for applying a mode](docs/screenshot.png)
+![Win11 Tweaker main window: Modes page with the recommended Gaming mode](docs/screenshot.png)
 
 ## Why Win11 Tweaker
 
