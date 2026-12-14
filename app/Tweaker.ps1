@@ -348,6 +348,8 @@ $script:TweakRowControls = @{}
 $script:LastApplyResult = $null
 $script:PendingRestart = $null
 $script:CloseAfterApply = $false
+$script:HealthReport = $null
+$script:HealthFormulaExpanded = $false
 
 # ------------------------------------------------------------ помощники UI
 function Get-TwBrush([string]$Key) {
@@ -557,6 +559,7 @@ if (-not $TwRefresh) {
     . (Join-Path $TwAppDir 'Metrics.ps1')
     . (Join-Path $TwAppDir 'Profiles.ps1')
     . (Join-Path $TwAppDir 'Options.ps1')
+    . (Join-Path $TwAppDir 'Health.ps1')
 }
 . (Join-Path $TwAppDir 'Cleanup.ps1')
 . (Join-Path $TwAppDir 'Mover.ps1')
@@ -2211,6 +2214,356 @@ function Show-TwWizard {
     if ($script:Page -eq 'presets' -or $script:Page -eq 'overview') { Show-TwPage $script:Page }
 }
 
+function Open-TwNavPage([string]$Tag) {
+    foreach ($nav in $ui.NavList.Items) {
+        if ($nav.Tag -and $nav.Tag -eq $Tag) {
+            $ui.NavList.SelectedItem = $nav
+            break
+        }
+    }
+    Show-TwPage $Tag
+}
+
+function Add-TwHealthFixToDraft([string[]]$Ids) {
+    if (-not $script:IsAdmin) { [void](Show-TwMessage (Get-TwText 'admin.required')); return 0 }
+    $added = 0
+    foreach ($id in @($Ids)) {
+        if (-not $id) { continue }
+        $item = $script:TwCatalog | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+        if (-not $item) { continue }
+        $cur = Get-TwItemState $id
+        if ($cur -in 'On', 'NA') { continue }
+        Set-TwPendingChange $id 'On'
+        $added++
+    }
+    if ($added -gt 0) {
+        $script:PendingMeta = @{ Kind = 'HealthFix'; Skipped = @(); HintKey = 'health.stagedHint' }
+        Update-TwApplyBar
+    }
+    return $added
+}
+
+function Start-TwHealthJob {
+    if ($SelfTest -or $MeasureStartup) { return }
+    $twMap = if ($script:State -and $script:State.Tweaks) { $script:State.Tweaks } else { $null }
+    $clSizes = if ($script:CleanSize -and $script:CleanSize.Count) { $script:CleanSize } else { $null }
+    Start-TwJob (Get-TwText 'health.running') 'Invoke-TwHealthCheck -TweakStates $TwHealthTweaks -CleanupSizes $TwHealthCleanSizes' @{
+        TwHealthTweaks     = $twMap
+        TwHealthCleanSizes = $clSizes
+    } {
+        param($report)
+        if ($report) { $script:HealthReport = $report }
+        if ($script:Page -eq 'health') { Show-TwPage 'health' }
+    }
+}
+
+function New-TwHealthGridTable([object[]]$Rows, [string[]]$Props, [string[]]$HeaderKeys, [double[]]$FixedWidths) {
+    $wrap = [Windows.Controls.Border]::new()
+    $wrap.Background = Get-TwBrush 'BgChrome'
+    $wrap.BorderBrush = Get-TwBrush 'Line'
+    $wrap.BorderThickness = New-TwThickness 1 1 1 1
+    $wrap.CornerRadius = [Windows.CornerRadius]::new(6)
+
+    $grid = [Windows.Controls.Grid]::new()
+    for ($c = 0; $c -lt $Props.Count; $c++) {
+        $colDef = [Windows.Controls.ColumnDefinition]::new()
+        if ($c -lt $FixedWidths.Count -and $FixedWidths[$c] -gt 0) {
+            $colDef.Width = [Windows.GridLength]::new($FixedWidths[$c])
+        } else {
+            $colDef.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
+        }
+        [void]$grid.ColumnDefinitions.Add($colDef)
+    }
+
+    # Header row
+    $hdrDef = [Windows.Controls.RowDefinition]::new(); $hdrDef.Height = [Windows.GridLength]::Auto
+    [void]$grid.RowDefinitions.Add($hdrDef)
+    $hdrBg = [Windows.Controls.Border]::new()
+    $hdrBg.Background = Get-TwBrush 'SurfaceSecondary'
+    $hdrBg.BorderBrush = Get-TwBrush 'Line'
+    $hdrBg.BorderThickness = New-TwThickness 0 0 0 1
+    [Windows.Controls.Grid]::SetRow($hdrBg, 0)
+    [Windows.Controls.Grid]::SetColumnSpan($hdrBg, $Props.Count)
+    [void]$grid.Children.Add($hdrBg)
+    for ($c = 0; $c -lt $Props.Count; $c++) {
+        $htb = New-TwTextBlock (Get-TwText $HeaderKeys[$c]) 12.5 'TextPrimary' 'SemiBold'
+        $htb.Margin = New-TwThickness 10 7 10 7
+        [Windows.Controls.Grid]::SetRow($htb, 0)
+        [Windows.Controls.Grid]::SetColumn($htb, $c)
+        [void]$grid.Children.Add($htb)
+    }
+
+    # Data rows
+    $rIdx = 1
+    foreach ($row in @($Rows)) {
+        $rDef = [Windows.Controls.RowDefinition]::new(); $rDef.Height = [Windows.GridLength]::Auto
+        [void]$grid.RowDefinitions.Add($rDef)
+        $rBg = [Windows.Controls.Border]::new()
+        $rBg.Background = Get-TwBrush $(if ($rIdx % 2 -eq 0) { 'SurfaceSecondary' } else { 'Card' })
+        $rBg.BorderBrush = Get-TwBrush 'Line'
+        $rBg.BorderThickness = New-TwThickness 0 0 0 $(if ($rIdx -lt @($Rows).Count) { 1 } else { 0 })
+        [Windows.Controls.Grid]::SetRow($rBg, $rIdx)
+        [Windows.Controls.Grid]::SetColumnSpan($rBg, $Props.Count)
+        [void]$grid.Children.Add($rBg)
+        for ($c = 0; $c -lt $Props.Count; $c++) {
+            $propName = $Props[$c]
+            $val = if ($row.PSObject.Properties[$propName]) { [string]$row.$propName } else { '' }
+            $color = if ($c -eq 0) { 'TextPrimary' } else { 'TextSecondary' }
+            $weight = if ($c -eq 0) { 'SemiBold' } else { 'Normal' }
+            $ctb = New-TwTextBlock $val 12.5 $color $weight
+            $ctb.Margin = New-TwThickness 10 7 10 7
+            [Windows.Controls.Grid]::SetRow($ctb, $rIdx)
+            [Windows.Controls.Grid]::SetColumn($ctb, $c)
+            [void]$grid.Children.Add($ctb)
+        }
+        $rIdx++
+    }
+    $wrap.Child = $grid
+    return $wrap
+}
+
+function Show-TwHealth {
+    $ui.PageTitle.Text = Get-TwText 'nav.health'
+    $ui.PageHint.Text = Get-TwText 'health.hint'
+
+    $report = $script:HealthReport
+    if (-not $report) {
+        $introCard = New-TwCard
+        $ip = [Windows.Controls.StackPanel]::new()
+        $it = New-TwTextBlock (Get-TwText 'health.intro') 14 'TextPrimary'
+        $it.Margin = New-TwThickness 0 0 0 12
+        [void]$ip.Children.Add($it)
+        $btnRun = New-TwButton (Get-TwText 'health.run') 'BtnAccent'
+        $btnRun.HorizontalAlignment = 'Left'
+        $btnRun.IsEnabled = ($null -eq $script:Job)
+        $btnRun.Add_Click({ Start-TwHealthJob })
+        [void]$ip.Children.Add($btnRun)
+        $introCard.Child = $ip
+        Add-TwContent $introCard
+        return
+    }
+
+    $sc = $report.Score
+    $fresh = Test-TwHealthCacheFresh $report
+    $scoreColor = if ($null -eq $sc.Score) { 'Muted' }
+                  elseif ($sc.Score -ge 75) { 'Success' }
+                  elseif ($sc.Score -ge 50) { 'Warning' }
+                  else { 'Danger' }
+
+    # Hero score card
+    $hero = New-TwCard
+    $hp = [Windows.Controls.StackPanel]::new()
+    $topGrid = [Windows.Controls.Grid]::new()
+    [void]$topGrid.ColumnDefinitions.Add([Windows.Controls.ColumnDefinition]::new())
+    $cRight = [Windows.Controls.ColumnDefinition]::new(); $cRight.Width = [Windows.GridLength]::Auto
+    [void]$topGrid.ColumnDefinitions.Add($cRight)
+
+    $left = [Windows.Controls.StackPanel]::new()
+    $scoreRow = [Windows.Controls.StackPanel]::new(); $scoreRow.Orientation = 'Horizontal'
+    $scoreNum = if ($null -ne $sc.Score) { "$($sc.Score) / 100" } else { Get-TwText 'state.na' }
+    $numTb = New-TwTextBlock $scoreNum 28 $scoreColor 'SemiBold' -NoWrap
+    $numTb.Margin = New-TwThickness 0 0 14 0
+    [void]$scoreRow.Children.Add($numTb)
+    $verdictStack = [Windows.Controls.StackPanel]::new(); $verdictStack.VerticalAlignment = 'Center'
+    [void]$verdictStack.Children.Add((New-TwTextBlock (Get-TwText 'health.scoreLabel') 12 'Muted' -NoWrap))
+    [void]$verdictStack.Children.Add((New-TwTextBlock ([string]$sc.VerdictText) 15 'TextPrimary' 'SemiBold'))
+    [void]$scoreRow.Children.Add($verdictStack)
+    [void]$left.Children.Add($scoreRow)
+
+    if ($null -ne $sc.Score) {
+        $bar = [Windows.Controls.ProgressBar]::new()
+        $bar.Height = 5; $bar.Maximum = 100; $bar.Value = [double]$sc.Score
+        $bar.Margin = New-TwThickness 0 10 16 6
+        $bar.Background = Get-TwBrush 'Line'; $bar.Foreground = Get-TwBrush $scoreColor; $bar.BorderThickness = New-TwThickness 0 0 0 0
+        [void]$left.Children.Add($bar)
+    }
+
+    $tsKey = if ($fresh) { 'health.checkedAt' } else { 'health.cacheStale' }
+    $tsTb = New-TwTextBlock ((Get-TwText $tsKey) -f [string]$report.CapturedLocal) 12 'Muted'
+    $tsTb.Margin = New-TwThickness 0 2 0 0
+    [void]$left.Children.Add($tsTb)
+    [Windows.Controls.Grid]::SetColumn($left, 0)
+    [void]$topGrid.Children.Add($left)
+
+    $rightBtns = [Windows.Controls.StackPanel]::new()
+    $rightBtns.Orientation = 'Horizontal'; $rightBtns.VerticalAlignment = 'Center'
+    $btnFormula = New-TwButton (Get-TwText $(if ($script:HealthFormulaExpanded) { 'health.hideFormula' } else { 'health.howCalculated' }))
+    $btnFormula.Margin = New-TwThickness 0 0 8 0
+    $btnFormula.Add_Click({
+        $script:HealthFormulaExpanded = -not $script:HealthFormulaExpanded
+        Show-TwPage 'health'
+    })
+    [void]$rightBtns.Children.Add($btnFormula)
+    $btnRe = New-TwButton (Get-TwText 'health.rerun') 'BtnAccent'
+    $btnRe.IsEnabled = ($null -eq $script:Job)
+    $btnRe.Add_Click({ Start-TwHealthJob })
+    [void]$rightBtns.Children.Add($btnRe)
+    [Windows.Controls.Grid]::SetColumn($rightBtns, 1)
+    [void]$topGrid.Children.Add($rightBtns)
+    [void]$hp.Children.Add($topGrid)
+
+    if ($script:HealthFormulaExpanded -and $sc.Breakdown -and @($sc.Breakdown).Count) {
+        $expBox = [Windows.Controls.Border]::new()
+        $expBox.Background = Get-TwBrush 'SurfaceSecondary'
+        $expBox.BorderBrush = Get-TwBrush 'Line'
+        $expBox.BorderThickness = New-TwThickness 1 1 1 1
+        $expBox.CornerRadius = [Windows.CornerRadius]::new(6)
+        $expBox.Padding = New-TwThickness 12 10 12 10
+        $expBox.Margin = New-TwThickness 0 12 0 0
+        $ep = [Windows.Controls.StackPanel]::new()
+        $exTb = New-TwTextBlock (Get-TwText 'health.formulaExplain') 12.5 'TextSecondary'
+        $exTb.Margin = New-TwThickness 0 0 0 8
+        [void]$ep.Children.Add($exTb)
+        $tbl = New-TwHealthGridTable @($sc.Breakdown) @('Name', 'Points', 'Note') @('health.col.module', 'health.col.points', 'health.col.status') @(260, 100, 0)
+        [void]$ep.Children.Add($tbl)
+        $expBox.Child = $ep
+        [void]$hp.Children.Add($expBox)
+    }
+
+    $hero.Child = $hp
+    Add-TwContent $hero
+
+    # Module cards (B-E)
+    foreach ($mod in @($report.Modules)) {
+        if (-not $mod) { continue }
+        $card = New-TwCard
+        $mp = [Windows.Controls.StackPanel]::new()
+
+        $hdrGrid = [Windows.Controls.Grid]::new()
+        [void]$hdrGrid.ColumnDefinitions.Add([Windows.Controls.ColumnDefinition]::new())
+        $hc = [Windows.Controls.ColumnDefinition]::new(); $hc.Width = [Windows.GridLength]::Auto
+        [void]$hdrGrid.ColumnDefinitions.Add($hc)
+
+        $mTitle = New-TwTextBlock ([string]$mod.Title) 16 'TextPrimary' 'SemiBold'
+        [Windows.Controls.Grid]::SetColumn($mTitle, 0)
+        [void]$hdrGrid.Children.Add($mTitle)
+
+        $badgeText = if ($mod.HasData) { "$($mod.EarnedPoints) / $($mod.MaxPoints)" } else { Get-TwText 'state.na' }
+        $badgeFg = if (-not $mod.HasData) { 'Muted' }
+                   elseif ($mod.EarnedPoints -eq $mod.MaxPoints) { 'Success' }
+                   elseif ($mod.EarnedPoints -ge [math]::Ceiling($mod.MaxPoints * 0.6)) { 'Warning' }
+                   else { 'Danger' }
+        $badge = New-TwBadge $badgeText 'SurfaceSecondary' $badgeFg
+        [Windows.Controls.Grid]::SetColumn($badge, 1)
+        [void]$hdrGrid.Children.Add($badge)
+        [void]$mp.Children.Add($hdrGrid)
+
+        if ($mod.Summary) {
+            $sumTb = New-TwTextBlock ([string]$mod.Summary) 13.5 'TextSecondary'
+            $sumTb.Margin = New-TwThickness 0 6 0 4
+            [void]$mp.Children.Add($sumTb)
+        }
+        if ($mod.Note) {
+            $noteTb = New-TwTextBlock ([string]$mod.Note) 12.5 'Muted'
+            $noteTb.Margin = New-TwThickness 0 0 0 6
+            [void]$mp.Children.Add($noteTb)
+        }
+
+        # Component / detail table (e.g. anti-cheat readiness)
+        if ($mod.Rows -and @($mod.Rows).Count) {
+            $rowTbl = New-TwHealthGridTable @($mod.Rows) @('Component', 'State', 'Meaning') @('health.col.component', 'health.col.state', 'health.col.meaning') @(220, 155, 0)
+            $rowTbl.Margin = New-TwThickness 0 6 0 8
+            [void]$mp.Children.Add($rowTbl)
+        }
+
+        # Findings list
+        foreach ($f in @($mod.Findings)) {
+            if (-not $f) { continue }
+            $fBox = [Windows.Controls.Border]::new()
+            $fBox.Background = Get-TwBrush 'SurfaceSecondary'
+            $fBox.BorderBrush = Get-TwBrush $(if ($f.Severity -eq 'Danger') { 'Danger' } elseif ($f.Severity -eq 'Warn') { 'Warning' } else { 'Line' })
+            $fBox.BorderThickness = New-TwThickness 1 1 1 1
+            $fBox.CornerRadius = [Windows.CornerRadius]::new(6)
+            $fBox.Padding = New-TwThickness 12 8 12 8
+            $fBox.Margin = New-TwThickness 0 6 0 0
+
+            $fg = [Windows.Controls.Grid]::new()
+            [void]$fg.ColumnDefinitions.Add([Windows.Controls.ColumnDefinition]::new())
+            $fc = [Windows.Controls.ColumnDefinition]::new(); $fc.Width = [Windows.GridLength]::Auto
+            [void]$fg.ColumnDefinitions.Add($fc)
+
+            $ft = [Windows.Controls.StackPanel]::new()
+            [void]$ft.Children.Add((New-TwTextBlock ([string]$f.What) 13.5 'TextPrimary' 'SemiBold'))
+            if ($f.Why) {
+                $fWhy = New-TwTextBlock ([string]$f.Why) 12.5 'TextSecondary'
+                $fWhy.Margin = New-TwThickness 0 3 0 0
+                [void]$ft.Children.Add($fWhy)
+            }
+            [Windows.Controls.Grid]::SetColumn($ft, 0)
+            [void]$fg.Children.Add($ft)
+
+            $actWrap = [Windows.Controls.StackPanel]::new()
+            $actWrap.Orientation = 'Horizontal'; $actWrap.VerticalAlignment = 'Center'; $actWrap.Margin = New-TwThickness 12 0 0 0
+            $actKind = if ($f.PSObject.Properties['ActionKind']) { [string]$f.ActionKind } else { '' }
+            if ($actKind -eq 'StageTweaks' -and $f.ActionData) {
+                $bFix = New-TwButton (Get-TwText 'health.fix') 'BtnAccent'
+                $bFix.Tag = @($f.ActionData)
+                $bFix.IsEnabled = $script:IsAdmin
+                $bFix.Add_Click({ param($s, $e) [void](Add-TwHealthFixToDraft @($s.Tag)) })
+                [void]$actWrap.Children.Add($bFix)
+            } elseif ($actKind -eq 'OpenCleanup') {
+                $bCl = New-TwButton (Get-TwText 'health.openCleanup') 'BtnAccent'
+                $bCl.Add_Click({ Open-TwNavPage 'cleanup' })
+                [void]$actWrap.Children.Add($bCl)
+            } elseif ($actKind -eq 'OpenStartup') {
+                $bSt = New-TwButton (Get-TwText 'health.openStartup')
+                $bSt.Add_Click({ Open-TwNavPage 'startup' })
+                [void]$actWrap.Children.Add($bSt)
+            } elseif ($actKind -eq 'DisableStartup' -and $f.ActionData) {
+                $bDis = New-TwButton (Get-TwText 'health.disableStartup')
+                $bDis.Tag = $f.ActionData
+                $bDis.IsEnabled = $script:IsAdmin -and -not (Test-TwStartupProtected $f.ActionData)
+                $bDis.Add_Click({
+                    param($s, $e)
+                    $it = $s.Tag
+                    if (-not $script:IsAdmin -or -not $it) { return }
+                    $msg = (Get-TwText 'health.disableStartupConfirm') -f $it.Name
+                    if ((Show-TwMessage $msg 'YesNo' 'Question') -ne 'Yes') { return }
+                    Start-TwJob ((Get-TwText 'nav.startup') + ' · ' + $it.Name) 'Set-TwStartupItem $TwItem $false' @{ TwItem = $it } {
+                        $script:HealthReport = $null
+                        Update-TwState
+                    }
+                })
+                [void]$actWrap.Children.Add($bDis)
+            } elseif ($actKind -eq 'Link' -and $f.ActionData) {
+                $bLk = New-TwLinkButton ([string]$f.ActionLabel) ([string]$f.ActionData)
+                [void]$actWrap.Children.Add($bLk)
+            }
+            if ($actWrap.Children.Count) {
+                [Windows.Controls.Grid]::SetColumn($actWrap, 1)
+                [void]$fg.Children.Add($actWrap)
+            }
+            $fBox.Child = $fg
+            [void]$mp.Children.Add($fBox)
+        }
+
+        # Module-level mass restore button or official links
+        $footerWrap = [Windows.Controls.WrapPanel]::new()
+        $footerWrap.Margin = New-TwThickness 0 10 0 0
+        if ($mod.RestoreItems -and @($mod.RestoreItems).Count) {
+            $bRest = New-TwButton (Get-TwText 'health.restoreDefaults') 'BtnAccent'
+            $bRest.Margin = New-TwThickness 0 0 8 4
+            $bRest.Tag = @($mod.RestoreItems)
+            $bRest.IsEnabled = $script:IsAdmin
+            $bRest.Add_Click({
+                param($s, $e)
+                Start-TwPreview @{ Kind = 'RestoreDefaults'; Items = @($s.Tag); Batch = $true }
+            })
+            [void]$footerWrap.Children.Add($bRest)
+        }
+        foreach ($lk in @($mod.Links)) {
+            if (-not $lk -or -not $lk.Title -or -not $lk.Url) { continue }
+            $bL = New-TwLinkButton ([string]$lk.Title) ([string]$lk.Url)
+            $bL.Margin = New-TwThickness 0 0 8 4
+            [void]$footerWrap.Children.Add($bL)
+        }
+        if ($footerWrap.Children.Count) { [void]$mp.Children.Add($footerWrap) }
+
+        $card.Child = $mp
+        Add-TwContent $card
+    }
+}
+
 function Show-TwOverview {
     $ui.PageTitle.Text = (Get-TwText 'nav.overview')
     $ui.PageHint.Text = Get-TwText 'overview.hint'
@@ -2714,14 +3067,14 @@ function Show-TwPage([string]$Key) {
     if ($ui.PageFooter) { $ui.PageFooter.Child = $null; $ui.PageFooter.Visibility = 'Collapsed' }
     $script:CleanFooterText = $null; $script:CleanFooterRun = $null
     Update-TwApplyBar
-    if (-not $script:State -and $Key -notin 'overview', 'presets', 'repair') {
+    if (-not $script:State -and $Key -notin 'health', 'overview', 'presets', 'repair') {
         $ui.PageTitle.Text = Get-TwText 'tools.loading'
         $ui.PageHint.Text = ''
         return
     }
     try {
         switch ($Key) {
-            'presets' { Show-TwPresets } 'overview' { Show-TwOverview } 'startup' { Show-TwStartup }
+            'health' { Show-TwHealth } 'presets' { Show-TwPresets } 'overview' { Show-TwOverview } 'startup' { Show-TwStartup }
             'repair' { Show-TwRepair } 'cleanup' { Show-TwCleanup } 'move' { Show-TwMove }
             'results' { Show-TwResults } 'settings' { Show-TwSettings } 'about' { Show-TwAbout }
             'oosu' { Show-TwOosu } 'backup' { Show-TwBackup } 'search' { Show-TwSearch } default { Show-TwCategory $Key }
@@ -2757,6 +3110,7 @@ function Set-TwInterfaceLanguage {
     $iconFont = [Windows.Media.FontFamily]::new('Segoe Fluent Icons, Segoe MDL2 Assets')
     $navGroups = @(
         @('nav.group.optimize', @(
+            @('health', [char]0xE9D9, (Get-TwText 'nav.health')),
             @('presets', [char]0xE9E9, (Get-TwText 'nav.presets')),
             @('overview', [char]0xE80F, (Get-TwText 'nav.overview')),
             @('performance', [char]0xE945, (Get-TwText 'cat.performance')),
@@ -2874,6 +3228,7 @@ if ($startGui) {
 foreach ($c in $script:TwCleanup) { $script:CleanSel[$c.Id] = [bool]$c.Rec }
 . "$AppDir\ToolsUI.ps1"
 . "$AppDir\Support.ps1"
+. "$AppDir\Health.ps1"
 $script:LanguageOptions = @(@('ru','wizard.langRu'), @('en','wizard.langEn'), @('kk','wizard.langKk'))
 $script:DonationMethods = @(Get-TwDonationMethods)
 . "$AppDir\Options.ps1"
@@ -2976,6 +3331,7 @@ function Export-TwScreenshots([string]$OutputDir) {
                 }
             }
             $script:State.Suggestion = Get-TwPresetSuggestion -SystemInfo $script:State.Sys -GamingApps @('Steam')
+            $script:HealthReport = Get-TwHealthSampleReport
             foreach ($lvl in $levels) {
                 if ($hasExp) { $script:TwSettings.experience = $lvl }
                 $sub = Join-Path $outRoot "$locale-$lvl"
@@ -2998,6 +3354,22 @@ function Export-TwScreenshots([string]$OutputDir) {
                 Save-TwElementPng $script:Workspace (Join-Path $sub 'search.png') 1240 800
                 $count++
                 $ui.SearchBox.Text = ''
+
+                # Stage 9 screenshots: PC Check with expanded formula and scrolled bottom cards
+                $script:IsAdmin = $true
+                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'health') { $ui.NavList.SelectedItem = $ni; break } }
+                $script:HealthFormulaExpanded = $true
+                Show-TwPage 'health'
+                Save-TwElementPng $script:Workspace (Join-Path $sub 'health-formula.png') 1240 800
+                $count++
+                $script:HealthFormulaExpanded = $false
+                Show-TwPage 'health'
+                $ui.ContentScroll.UpdateLayout()
+                $ui.ContentScroll.ScrollToEnd()
+                Save-TwElementPng $script:Workspace (Join-Path $sub 'health-bottom.png') 1240 800
+                $count++
+                $ui.ContentScroll.ScrollToTop()
+                $script:IsAdmin = $false
 
                 # Stage 8 screenshot 1: 3 pending changes with expanded "What will change" list
                 $script:IsAdmin = $true
@@ -3062,6 +3434,8 @@ function Export-TwScreenshots([string]$OutputDir) {
         if ($hasExp) { $script:TwSettings.experience = $prevExp }
         $script:CleanSize = $prevCleanSize
         $script:State = $prevState
+        $script:HealthReport = $null
+        $script:HealthFormulaExpanded = $false
     }
     return $count
 }
@@ -3095,6 +3469,7 @@ if ($SelfTest -and -not $MeasureStartup) {
         Set-TwLogExpanded $false
         Set-TwInterfaceLanguage
         $basicTags = @($ui.NavList.Items | Where-Object { $_.Tag } | ForEach-Object { $_.Tag })
+        if ($basicTags.Count -lt 1 -or $basicTags[0] -ne 'health') { throw 'XAML: health not first in basic nav' }
         foreach ($hidden in 'services', 'tasks', 'move', 'oosu') {
             if ($hidden -in $basicTags) { throw "XAML: $hidden visible in basic" }
         }
@@ -3114,8 +3489,8 @@ if ($SelfTest -and -not $MeasureStartup) {
         $ui.BtnSupport.Visibility = 'Visible'
         $navHeaders = @($ui.NavList.Items | Where-Object { -not $_.Tag })
         $navPages = @($ui.NavList.Items | Where-Object { $_.Tag })
-        if ('about' -notin $navPages.Tag -or 'results' -notin $navPages.Tag -or 'settings' -notin $navPages.Tag -or $navHeaders.Count -ne 3 -or $navPages[0].Tag -ne 'presets' -or ($navPages.Tag -notcontains 'repair')) {
-            throw 'XAML: nav groups or presets/repair missing'
+        if ('about' -notin $navPages.Tag -or 'results' -notin $navPages.Tag -or 'settings' -notin $navPages.Tag -or $navHeaders.Count -ne 3 -or $navPages[0].Tag -ne 'health' -or 'presets' -notin $navPages.Tag -or ($navPages.Tag -notcontains 'repair')) {
+            throw 'XAML: nav groups or health/presets/repair missing'
         }
         $win.Width = 1240; $win.Height = 800
         $win.Measure([Windows.Size]::new(1240, 800))
@@ -3144,6 +3519,9 @@ if ($SelfTest -and -not $MeasureStartup) {
             if ($item.Tag -eq 'presets') {
                 $sugStack = $ui.ContentHost.Children[1].Child.Children[0]
                 if ($sugStack.Children.Count -ne 2) { throw 'XAML: duplicate auto-suggest line on Modes' }
+            }
+            if ($item.Tag -eq 'health') {
+                if ($null -ne $script:Job) { throw 'XAML: health executed during SelfTest' }
             }
             if ($item.Tag -eq 'repair') {
                 if ($null -ne $script:Job) { throw 'XAML: repair executed during SelfTest' }

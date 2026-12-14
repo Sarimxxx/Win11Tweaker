@@ -1879,3 +1879,319 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         if (Test-Path -LiteralPath $tmpHist) { Remove-Item -LiteralPath $tmpHist -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+# Stage 9: PC Check page (Health.ps1, scoring, cache, boot, disk, anti-cheat, optimizer traces, safe restore)
+& {
+    $savedLang = $script:TwSettings.language
+    $savedExp = $script:TwSettings.experience
+    try {
+        $script:TwSettings.language = 'en'
+        . (Join-Path $app 'Health.ps1')
+
+        # A1. Static read-only guard on app\Health.ps1 (regex + AST CommandAst check)
+        $healthPath = Join-Path $app 'Health.ps1'
+        $healthSrc = [IO.File]::ReadAllText($healthPath)
+        if ($healthSrc -match '\b(Set-|Remove-|Stop-|New-ItemProperty|sc\.exe|reg\.exe|DeleteValue|SetValue)\b') {
+            throw "Stage 9 static check: mutating call found in Health.ps1: $($Matches[0])"
+        }
+        $hTokens = $hErr = $null
+        $hAst = [System.Management.Automation.Language.Parser]::ParseFile($healthPath, [ref]$hTokens, [ref]$hErr)
+        $mutCmds = @($hAst.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -match '^(Set|Remove|Stop)-|^New-ItemProperty$' })
+        if ($mutCmds.Count) { throw "Stage 9 AST check: mutating commands in Health.ps1: $($mutCmds -join ',')" }
+
+        # A2. Score formula: modules without data never lower score
+        $m1 = New-TwHealthModule -Id 'boot' -Title 'Boot' -MaxPoints 25 -EarnedPoints 25 -HasData $true
+        $m2 = New-TwHealthModule -Id 'disk' -Title 'Disk' -MaxPoints 25 -EarnedPoints 0 -HasData $false
+        $m3 = New-TwHealthModule -Id 'anticheat' -Title 'AC' -MaxPoints 20 -EarnedPoints 20 -HasData $true
+        $m4 = New-TwHealthModule -Id 'traces' -Title 'Traces' -MaxPoints 30 -EarnedPoints 30 -HasData $true
+        $scNoPenalty = Get-TwHealthScore @($m1, $m2, $m3, $m4)
+        if ($scNoPenalty.Score -ne 100 -or $scNoPenalty.Possible -ne 75 -or $scNoPenalty.Earned -ne 75 -or $scNoPenalty.Breakdown.Count -ne 4) {
+            throw "Score formula penalized missing data: $($scNoPenalty | ConvertTo-Json -Compress)"
+        }
+        if ($scNoPenalty.VerdictKey -ne 'health.verdict.excellent') { throw "Unexpected verdict: $($scNoPenalty.VerdictKey)" }
+
+        $m4Bad = New-TwHealthModule -Id 'traces' -Title 'Traces' -MaxPoints 30 -EarnedPoints 15 -HasData $true -Findings @([pscustomobject]@{ What = 'X'; Why = 'Y' })
+        $scPartial = Get-TwHealthScore @($m1, $m2, $m3, $m4Bad)
+        if ($scPartial.Score -ne 80 -or $scPartial.IssuesCount -ne 1 -or $scPartial.VerdictKey -ne 'health.verdict.good') {
+            throw "Partial score mismatch: score=$($scPartial.Score) issues=$($scPartial.IssuesCount) key=$($scPartial.VerdictKey)"
+        }
+
+        $scNone = Get-TwHealthScore @(
+            (New-TwHealthModule -Id 'boot' -Title 'Boot' -MaxPoints 25 -EarnedPoints 0 -HasData $false),
+            (New-TwHealthModule -Id 'disk' -Title 'Disk' -MaxPoints 25 -EarnedPoints 0 -HasData $false)
+        )
+        if ($null -ne $scNone.Score -or $scNone.VerdictKey -ne 'health.verdict.nodata') {
+            throw "All-nodata score mismatch: $($scNone.Score) / $($scNone.VerdictKey)"
+        }
+
+        # A3. 10-minute cache TTL
+        $t0 = [datetime]::new(2026, 12, 15, 10, 0, 0, [DateTimeKind]::Utc)
+        $rep = [pscustomobject]@{ CapturedUtc = $t0.ToString('o') }
+        if (-not (Test-TwHealthCacheFresh $rep $t0.AddMinutes(9.5))) { throw 'Cache should be fresh at 9.5 min' }
+        if (Test-TwHealthCacheFresh $rep $t0.AddMinutes(10.1)) { throw 'Cache should be stale at 10.1 min' }
+        if (Test-TwHealthCacheFresh $null $t0) { throw 'Null cache must not be fresh' }
+
+        # A4. Static check: health nav item present and not in $basicHidden
+        $twSrc = [IO.File]::ReadAllText((Join-Path $app 'Tweaker.ps1'))
+        if ($twSrc -notmatch "@\('nav\.group\.optimize',\s*@\(\s*@\('health',") { throw 'health not first in nav.group.optimize' }
+        if ($twSrc -match "\`$basicHidden\s*=\s*@\([^)]*'health'") { throw 'health must be visible in basic mode' }
+
+        # B1. Boot event XML parsing by field name (shuffled order), grouping, top-5, startup match, driver/service no action, access denied, empty
+        $xmlBoot100 = '<Event><System><EventID>100</EventID></System><EventData><Data Name="MainPathBootTime">14000</Data><Data Name="BootTime">24800</Data></EventData></Event>'
+        $xmlApp1 = '<Event><System><EventID>101</EventID></System><EventData><Data Name="DegradationTime">4000</Data><Data Name="FriendlyName">Discord</Data><Data Name="FileName">Discord.exe</Data></EventData></Event>'
+        $xmlApp2 = '<Event><System><EventID>101</EventID></System><EventData><Data Name="FileName">Discord.exe</Data><Data Name="Name">Discord</Data><Data Name="DegradationTime">4400</Data></EventData></Event>'
+        $xmlDriver = '<Event><System><EventID>102</EventID></System><EventData><Data Name="Name">nvlddmkm.sys</Data><Data Name="DegradationTime">2500</Data></EventData></Event>'
+        $xmlService = '<Event><System><EventID>103</EventID></System><EventData><Data Name="FriendlyName">Print Spooler</Data><Data Name="DegradationTime">1800</Data></EventData></Event>'
+        $xml106 = '<Event><System><EventID>106</EventID></System><EventData><Data Name="FileName">Spotify.exe</Data><Data Name="DegradationTime">1500</Data></EventData></Event>'
+        $xml109 = '<Event><System><EventID>109</EventID></System><EventData><Data Name="Name">usbxhci.sys</Data><Data Name="DegradationTime">1200</Data></EventData></Event>'
+        $xmlSixth = '<Event><System><EventID>101</EventID></System><EventData><Data Name="FriendlyName">SixthApp</Data><Data Name="DegradationTime">900</Data></EventData></Event>'
+        $xmlSeventh = '<Event><System><EventID>101</EventID></System><EventData><Data Name="FriendlyName">SecurityHealthSystray</Data><Data Name="DegradationTime">500</Data></EventData></Event>'
+
+        $mockStartup = @(
+            [pscustomobject]@{ Kind = 'Run'; Name = 'Discord'; Command = '"C:\Users\Test\AppData\Local\Discord\Discord.exe"'; Scope = 'User'; Approved = 'HKCU:\Run'; Enabled = $true }
+            [pscustomobject]@{ Kind = 'Run'; Name = 'SecurityHealth'; Command = 'C:\Windows\System32\SecurityHealthSystray.exe'; Scope = 'All'; Approved = 'HKLM:\Run'; Enabled = $true }
+        )
+        $bootRes = Get-TwBootDiagnosis -EventXmls @($xmlBoot100, $xmlApp1, $xmlApp2, $xmlDriver, $xmlService, $xml106, $xml109, $xmlSixth, $xmlSeventh) -StartupItems $mockStartup -TweakStates @{ 'perf.startupdelay' = 'Off' }
+        if (-not $bootRes.HasData) { throw 'Boot diagnosis should have data' }
+        $slowItems = @($bootRes.Findings | Where-Object { $_.PSObject.Properties['AvgMs'] })
+        if ($slowItems.Count -ne 5) { throw "Expected top-5 boot slowdowns, got $($slowItems.Count)" }
+        if ($slowItems[0].AvgMs -ne 4200 -or $slowItems[0].Count -ne 2 -or $slowItems[0].ActionKind -ne 'DisableStartup') {
+            throw "Top-1 Discord mismatch: avg=$($slowItems[0].AvgMs) count=$($slowItems[0].Count) act=$($slowItems[0].ActionKind)"
+        }
+        $drvFinding = $slowItems | Where-Object { $_.Kind -eq 'Driver' } | Select-Object -First 1
+        $svcFinding = $slowItems | Where-Object { $_.Kind -eq 'Service' } | Select-Object -First 1
+        if (-not $drvFinding -or $drvFinding.ActionKind -ne '' -or -not $svcFinding -or $svcFinding.ActionKind -ne '') {
+            throw 'Driver and service findings must not have actions'
+        }
+        $delayFix = $bootRes.Findings | Where-Object { $_.ActionKind -eq 'StageTweaks' } | Select-Object -First 1
+        if (-not $delayFix -or $delayFix.ActionData -notcontains 'perf.startupdelay') { throw 'Expected perf.startupdelay draft fix' }
+
+        # Protected startup item must never offer DisableStartup
+        $bootProt = Get-TwBootDiagnosis -EventXmls @($xmlSeventh) -StartupItems $mockStartup
+        if ($bootProt.Findings.Count -ne 1 -or $bootProt.Findings[0].ActionKind -ne '') { throw 'Protected startup item offered action' }
+
+        # Access denied -> HasData = $false, no penalty
+        $bootDenied = Get-TwBootDiagnosis -AccessDenied
+        if ($bootDenied.HasData -or $bootDenied.Summary -ne (Get-TwText 'health.boot.noAccess')) { throw 'Boot access denied mismatch' }
+        $scDenied = Get-TwHealthScore @($bootDenied, $m3)
+        if ($scDenied.Score -ne 100) { throw 'Access-denied boot module lowered score' }
+
+        # Empty log -> HasData = $true, full points, empty message
+        $bootEmpty = Get-TwBootDiagnosis -EventXmls @() -StartupItems @()
+        if (-not $bootEmpty.HasData -or $bootEmpty.EarnedPoints -ne 25 -or $bootEmpty.Summary -ne (Get-TwText 'health.boot.empty')) {
+            throw "Empty boot log mismatch: has=$($bootEmpty.HasData) pts=$($bootEmpty.EarnedPoints) sum=$($bootEmpty.Summary)"
+        }
+
+        # C1. Disk without StorageReliabilityCounter -> honest "no details", no false penalty
+        $dNoCounter = [pscustomobject]@{ FriendlyName = 'USB SSD'; MediaType = 'SSD'; HealthStatus = 'Healthy'; HasCounter = $false }
+        $sysOk = @{ Drive = 'C:'; FreeBytes = [int64]150GB; TotalBytes = [int64]500GB }
+        $diskNoDet = Get-TwDiskDiagnosis -Disks @($dNoCounter) -SystemDrive $sysOk
+        if (-not $diskNoDet.HasData -or $diskNoDet.EarnedPoints -ne 25 -or $diskNoDet.Findings.Count -ne 0 -or
+            $diskNoDet.Rows[0].Meaning -ne (Get-TwText 'health.disk.noDetails')) {
+            throw "Disk without counter mismatch: pts=$($diskNoDet.EarnedPoints) meaning=$($diskNoDet.Rows[0].Meaning)"
+        }
+
+        # C2. Threshold verdicts: wear 85%, read errors, temp 65C, and healthy SSD
+        $dWear = [pscustomobject]@{ FriendlyName = 'NVMe0'; MediaType = 'SSD'; HealthStatus = 'Healthy'; Wear = 85; Temperature = 42; ReadErrorsTotal = 0; WriteErrorsTotal = 0; PowerOnHours = 4200; HasCounter = $true }
+        $diskWear = Get-TwDiskDiagnosis -Disks @($dWear) -SystemDrive $sysOk
+        if ($diskWear.Findings.Count -ne 1 -or $diskWear.EarnedPoints -ne 17 -or $diskWear.Findings[0].Severity -ne 'Warn') {
+            throw "Disk wear 85% mismatch: pts=$($diskWear.EarnedPoints) count=$($diskWear.Findings.Count)"
+        }
+        $dErr = [pscustomobject]@{ FriendlyName = 'HDD1'; MediaType = 'HDD'; HealthStatus = 'Healthy'; Wear = $null; Temperature = 38; ReadErrorsTotal = 3; WriteErrorsTotal = 0; PowerOnHours = 12000; HasCounter = $true }
+        $diskErr = Get-TwDiskDiagnosis -Disks @($dErr) -SystemDrive $sysOk
+        if ($diskErr.Findings.Count -ne 1 -or $diskErr.EarnedPoints -ne 5 -or $diskErr.Findings[0].Severity -ne 'Danger') {
+            throw "Disk read errors mismatch: pts=$($diskErr.EarnedPoints) sev=$($diskErr.Findings[0].Severity)"
+        }
+        $dTemp = [pscustomobject]@{ FriendlyName = 'NVMeHot'; MediaType = 'SSD'; HealthStatus = 'Healthy'; Wear = 12; Temperature = 65; ReadErrorsTotal = 0; WriteErrorsTotal = 0; PowerOnHours = 500; HasCounter = $true }
+        $diskTemp = Get-TwDiskDiagnosis -Disks @($dTemp) -SystemDrive $sysOk
+        if ($diskTemp.Findings.Count -ne 1 -or $diskTemp.EarnedPoints -ne 20) { throw "Disk temp mismatch: pts=$($diskTemp.EarnedPoints)" }
+
+        # C3. Low free space (< 10%) -> OpenCleanup action with Get-TwCleanupSummary estimate
+        $dOk = [pscustomobject]@{ FriendlyName = 'NVMeOK'; MediaType = 'SSD'; HealthStatus = 'Healthy'; Wear = 10; Temperature = 36; ReadErrorsTotal = 0; WriteErrorsTotal = 0; PowerOnHours = 800; HasCounter = $true }
+        $sysLow = @{ Drive = 'C:'; FreeBytes = [int64]30GB; TotalBytes = [int64]500GB }
+        $clSum = Get-TwCleanupSummary $script:TwCleanup @{ temp = $true; chrome = $true } @{ temp = [int64]1GB; chrome = [int64]2GB }
+        $diskLow = Get-TwDiskDiagnosis -Disks @($dOk) -SystemDrive $sysLow -CleanupSummary $clSum
+        $lowFinding = $diskLow.Findings | Where-Object { $_.ActionKind -eq 'OpenCleanup' } | Select-Object -First 1
+        if (-not $lowFinding -or $diskLow.EarnedPoints -ne 15 -or $lowFinding.Why -notmatch '3\.0|3,0') {
+            throw "Low disk space finding mismatch: pts=$($diskLow.EarnedPoints) why=$($lowFinding.Why)"
+        }
+
+        # C4. No disks & no volume -> HasData = $false
+        $diskEmpty = Get-TwDiskDiagnosis -Disks @() -SystemDrive @{ Drive = 'C:'; FreeBytes = 0; TotalBytes = 0 }
+        if ($diskEmpty.HasData) { throw 'Empty disk diagnosis must have HasData = false' }
+
+        # D1. Anti-cheat module without admin rights: honest NeedAdmin state, no false penalty
+        foreach ($grp in $script:TwAntiCheatGroups) {
+            foreach ($sn in $grp.Services) {
+                if ($script:TwGuardServices -notcontains $sn) { throw "Anti-cheat service $sn missing from TwGuardServices" }
+            }
+        }
+        $acNoAdmin = Get-TwAntiCheatDiagnosis -Snapshot ([pscustomobject]@{
+            IsAdmin = $false; SecureBoot = 'NeedAdmin'; Tpm = 'NeedAdmin'; Vbs = 'On'; Hvci = 'On'; Dep = 'On'; DepDetail = 'OptIn'; Defender = 'On'
+            Services = @{ FACEIT = 'Absent'; FACEITService = 'Absent'; vgc = 'Absent'; vgk = 'Absent'; EasyAntiCheat = 'Absent'; EasyAntiCheat_EOS = 'Absent'; BEService = 'Absent' }
+        })
+        if (-not $acNoAdmin.HasData -or $acNoAdmin.EarnedPoints -ne 20 -or $acNoAdmin.Findings.Count -ne 0) {
+            throw "Anti-cheat non-admin penalized score: has=$($acNoAdmin.HasData) pts=$($acNoAdmin.EarnedPoints)"
+        }
+        $sbRow = $acNoAdmin.Rows | Where-Object { $_.Component -eq 'Secure Boot' } | Select-Object -First 1
+        $tpmRow = $acNoAdmin.Rows | Where-Object { $_.Component -eq 'TPM 2.0' } | Select-Object -First 1
+        if ($sbRow.State -ne (Get-TwText 'admin.required') -or $tpmRow.State -ne (Get-TwText 'admin.required')) {
+            throw 'Anti-cheat non-admin did not report admin.required'
+        }
+        if ($acNoAdmin.Links.Count -ne 3) { throw 'Expected 3 official anti-cheat links' }
+        foreach ($lk in $acNoAdmin.Links) {
+            if (-not (Test-TwHttpsUrl $lk.Url)) { throw "Non-HTTPS anti-cheat link: $($lk.Url)" }
+        }
+
+        # D2. All unknown / NeedAdmin -> HasData = $false
+        $acAllUnknown = Get-TwAntiCheatDiagnosis -Snapshot ([pscustomobject]@{
+            IsAdmin = $false; SecureBoot = 'NeedAdmin'; Tpm = 'NeedAdmin'; Vbs = 'Unknown'; Hvci = 'Unknown'; Dep = 'Unknown'; Defender = 'Unknown'; Services = @{}
+        })
+        if ($acAllUnknown.HasData) { throw 'All-unknown anti-cheat must have HasData = false' }
+
+        # D3. Disabled components: BIOS/Windows Security explanations, no auto changes for SB/HVCI, sec.defender draft for Defender
+        $acOff = Get-TwAntiCheatDiagnosis -Snapshot ([pscustomobject]@{
+            IsAdmin = $true; SecureBoot = 'Off'; Tpm = 'Ready'; Vbs = 'On'; Hvci = 'Off'; Dep = 'On'; DepDetail = 'OptIn'; Defender = 'Off'
+            Services = @{ vgc = 'Manual'; vgk = 'System' }
+        })
+        $sbFind = $acOff.Findings | Where-Object { $_.What -like '*Secure Boot*' } | Select-Object -First 1
+        $hvciFind = $acOff.Findings | Where-Object { $_.What -like '*HVCI*' } | Select-Object -First 1
+        $defFind = $acOff.Findings | Where-Object { $_.ActionKind -eq 'StageTweaks' } | Select-Object -First 1
+        if (-not $sbFind -or $sbFind.ActionKind -ne '' -or -not $hvciFind -or $hvciFind.ActionKind -ne '') {
+            throw 'Secure Boot / HVCI must explain without auto action'
+        }
+        if (-not $defFind -or $defFind.ActionData -notcontains 'sec.defender') { throw 'Defender off should stage sec.defender' }
+        $vanRow = $acOff.Rows | Where-Object { $_.Component -eq 'Riot Vanguard' } | Select-Object -First 1
+        if (-not $vanRow -or $vanRow.State -ne (Get-TwText 'installed')) { throw 'Vanguard service not shown as installed' }
+
+        # E1. Foreign optimizer traces on fixtures + exclusion of our own catalog & allowed WU policies + drift
+        $regBad = @{
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate' = 1
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\DisableAntiSpyware' = 1
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System\EnableSmartScreen' = 0
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\ExcludeWUDriversInQualityUpdate' = 1
+        }
+        $svcBad = @{
+            wuauserv = 'Disabled'; BITS = 'Manual'; DoSvc = 'AutoDelayed'
+            WinDefend = 'Automatic'; SecurityHealthService = 'Manual'; wscsvc = 'AutoDelayed'
+            mpssvc = 'Automatic'; BFE = 'Automatic'; AppXSvc = 'Manual'; ClipSVC = 'Manual'; InstallService = 'Manual'
+        }
+        $trFound = Get-TwOptimizerTraces -RegistryFixture $regBad -ServiceFixture $svcBad -StorePresent $false -DriftIds @('sec.fileext')
+        if (-not $trFound.HasData -or $trFound.EarnedPoints -ne 0) {
+            throw "Expected 0 pts for 3 foreign groups + missing Store, got $($trFound.EarnedPoints)"
+        }
+        if ($trFound.RestoreItems.Count -ne 4) {
+            throw "Expected 4 restorable items (3 policies + wuauserv), got $($trFound.RestoreItems.Count)"
+        }
+        $storeFind = $trFound.Findings | Where-Object { $_.Group -eq 'storeApp' } | Select-Object -First 1
+        if (-not $storeFind -or $storeFind.ActionKind -ne 'Link' -or -not (Test-TwHttpsUrl $storeFind.ActionData)) {
+            throw 'Missing Store must offer HTTPS Microsoft guide link only'
+        }
+        $driftFind = $trFound.Findings | Where-Object { $_.Group -eq 'drift' } | Select-Object -First 1
+        if (-not $driftFind -or $driftFind.ActionKind -ne 'StageTweaks' -or $driftFind.ActionData -notcontains 'sec.fileext') {
+            throw 'Drift finding should stage drifted tweaks into draft'
+        }
+
+        # Clean system with ONLY our allowed WU policy & catalog tweaks -> 0 foreign traces, 30/30!
+        $regOwnOnly = @{
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\ExcludeWUDriversInQualityUpdate' = 1
+            'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry' = 0
+        }
+        $svcClean = @{
+            wuauserv = 'Manual'; BITS = 'Manual'; DoSvc = 'AutoDelayed'
+            WinDefend = 'Automatic'; SecurityHealthService = 'Manual'; wscsvc = 'AutoDelayed'
+            mpssvc = 'Automatic'; BFE = 'Automatic'; AppXSvc = 'Manual'; ClipSVC = 'Manual'; InstallService = 'Manual'
+        }
+        $trClean = Get-TwOptimizerTraces -RegistryFixture $regOwnOnly -ServiceFixture $svcClean -StorePresent $true -DriftIds @()
+        if ($trClean.EarnedPoints -ne 30 -or $trClean.Findings.Count -ne 0 -or $trClean.RestoreItems.Count -ne 0) {
+            throw "Own catalog / allowed WU policies triggered foreign trace: pts=$($trClean.EarnedPoints) findings=$($trClean.Findings.Count)"
+        }
+
+        # E2. Changes.ps1 RestoreDefaults: strict allowlist guard, preview with 0 mutations, Protect-TwBatch mandatory
+        & {
+            . (Join-Path $app 'Changes.ps1')
+            Assert-TwRejected { Test-TwRestoreDefaultItem ([pscustomobject]@{ Kind = 'DeletePolicy'; Path = 'HKCU:\Software\Evil'; Name = 'X' }) } 'non-allowlisted policy'
+            Assert-TwRejected { Test-TwRestoreDefaultItem ([pscustomobject]@{ Kind = 'DeletePolicy'; Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; Name = 'ExcludeWUDriversInQualityUpdate' }) } 'allowed WU policy'
+            Assert-TwRejected { Test-TwRestoreDefaultItem ([pscustomobject]@{ Kind = 'RestoreService'; Name = 'Spooler'; Target = 'Manual' }) } 'non-guarded service'
+            Assert-TwRejected { Test-TwRestoreDefaultItem ([pscustomobject]@{ Kind = 'RestoreService'; Name = 'wuauserv'; Target = 'Disabled' }) } 'Disabled target'
+            Assert-TwRejected { Test-TwRestoreDefaultItem ([pscustomobject]@{ Kind = 'RestoreService'; Name = 'wuauserv'; Target = 'Automatic' }) } 'wrong default start type'
+
+            $restoreState = @{ Batch = 0; Applied = [Collections.Generic.List[string]]::new() }
+            function Get-TwRegValue([string]$Path, [string]$Name) {
+                if ($Path -eq 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -and $Name -eq 'NoAutoUpdate') { return 1 }
+                return $script:D
+            }
+            function Get-TwSvcStart([string]$Name) {
+                if ($Name -eq 'wuauserv') { return 'Disabled' }
+                return 'Manual'
+            }
+            function Set-TwRegValue { throw 'Set-TwRegValue must not be called' }
+            function Set-TwSvcStart { throw 'Set-TwSvcStart must not be called' }
+            function Protect-TwBatch { $restoreState.Batch++ }
+            function Invoke-TwRestoreDefaultItem($Item) {
+                $null = Test-TwRestoreDefaultItem $Item
+                $restoreState.Applied.Add("$($Item.Kind):$($Item.Name)")
+                return $true
+            }
+
+            $req = @{
+                Kind  = 'RestoreDefaults'
+                Batch = $true
+                Items = @(
+                    [pscustomobject]@{ Kind = 'DeletePolicy'; Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'; Name = 'NoAutoUpdate' }
+                    [pscustomobject]@{ Kind = 'RestoreService'; Name = 'wuauserv'; Target = 'Manual' }
+                )
+            }
+            $ops = @(Get-TwOperations $req)
+            $rows = @(Get-TwPlanRows $ops)
+            if ($rows.Count -ne 2 -or $restoreState.Batch -ne 0 -or $restoreState.Applied.Count -ne 0) {
+                throw "RestoreDefaults preview mutated or wrong rows: rows=$($rows.Count) applied=$($restoreState.Applied.Count)"
+            }
+            if ($rows[0].Type -ne 'Policy' -or $rows[0].After -ne $script:D -or $rows[1].Type -ne 'Svc' -or $rows[1].After -ne 'Manual') {
+                throw "RestoreDefaults preview row values wrong: $($rows | ConvertTo-Json -Compress)"
+            }
+            # Stale/tampered approved plan must be rejected
+            Assert-TwRejected { Invoke-TwConfirmedPlan $req @($rows[0]) } 'stale RestoreDefaults plan'
+            # Confirmed plan MUST call Protect-TwBatch and apply both items
+            $res = Invoke-TwConfirmedPlan $req $rows
+            if (-not $res.Success -or $res.Applied -ne 2 -or $res.RestartNeed -ne 'Reboot' -or $restoreState.Batch -ne 1 -or $restoreState.Applied.Count -ne 2) {
+                throw "RestoreDefaults confirmed plan failed: ok=$($res.Success) applied=$($res.Applied) batch=$($restoreState.Batch)"
+            }
+        }
+
+        # E3. "Fix" action stages tweaks into draft with 0 setter calls; "Restore defaults" routes through Start-TwPreview
+        & {
+            $script:IsAdmin = $true
+            $script:Pending = [ordered]@{}
+            $script:PendingExe = $null
+            $script:PendingMeta = $null
+            $script:PendingExpanded = $false
+            $script:State = @{ Tweaks = @{ 'perf.startupdelay' = 'Off'; 'sec.defender' = 'Off' } }
+            function Get-TwItemState([string]$Id) { $script:State.Tweaks[$Id] }
+            function Update-TwApplyBar {}
+            function Set-TwPendingChange([string]$Id, [string]$Target) { $script:Pending[$Id] = $Target }
+            function Set-TwRegValue { throw 'Setter called during Health Fix' }
+            function Set-TwSvcStart { throw 'Setter called during Health Fix' }
+            function Invoke-TwTweak { throw 'Invoke-TwTweak called during Health Fix' }
+            function Invoke-TwPendingPlan { throw 'Invoke-TwPendingPlan called during Health Fix' }
+            # Extract and run Add-TwHealthFixToDraft from Tweaker.ps1 AST
+            $twTokens = $twErr = $null
+            $twAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$twTokens, [ref]$twErr)
+            $fnAdd = $twAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Add-TwHealthFixToDraft' }, $true)
+            if (-not $fnAdd) { throw 'Add-TwHealthFixToDraft not found in Tweaker.ps1' }
+            . ([scriptblock]::Create($fnAdd.Extent.Text))
+            $added = Add-TwHealthFixToDraft @('perf.startupdelay', 'sec.defender')
+            if ($added -ne 2 -or $script:Pending.Count -ne 2 -or $script:Pending['perf.startupdelay'] -ne 'On' -or $script:Pending['sec.defender'] -ne 'On') {
+                throw "Add-TwHealthFixToDraft failed: added=$added count=$($script:Pending.Count)"
+            }
+            if ($twSrc -notmatch "Start-TwPreview @\{ Kind = 'RestoreDefaults'") {
+                throw 'Restore defaults button must route through Start-TwPreview'
+            }
+        }
+
+        'PASS Stage 9 (Parts A-E): Health.ps1 static read-only, score, cache, nav, boot XML, disk SMART, anti-cheat, foreign traces, RestoreDefaults + Protect-TwBatch, Fix draft'
+    } finally {
+        $script:TwSettings.language = $savedLang
+        $script:TwSettings.experience = $savedExp
+    }
+}

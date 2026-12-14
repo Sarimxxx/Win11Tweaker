@@ -566,7 +566,7 @@ $script:TwGuardServices = 'wuauserv', 'BITS', 'DoSvc', 'AppXSvc', 'ClipSVC', 'In
     'BFE', 'mpssvc', 'WinDefend', 'SecurityHealthService', 'wscsvc', 'XblAuthManager', 'XblGameSave', 'XboxNetApiSvc',
     'XboxGipSvc', 'GamingServices', 'GamingServicesNet', 'FACEIT', 'FACEITService', 'EasyAntiCheat', 'EasyAntiCheat_EOS',
     'BEService', 'SafeExamBrowser', 'vgc', 'vgk', 'iphlpsvc', 'TokenBroker', 'wlidsvc'
-$script:TwGuardRegex = 'DeviceGuard|SecureBoot|HypervisorEnforcedCodeIntegrity|FeatureSettingsOverride|Memory Management|\\Control\\CI\\|kernel\\.*Mitigation|Hyper-V|VirtualizationBasedSecurity|HVCI|MemoryIntegrity|IOMMU|\\TPM|\\VBS|\\DEP|DataExecutionPrevention|NoExecute|SmartScreen|EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|Windows[ ]?Update|NoAutoUpdate|DeferQualityUpdates|Windows[ ]?Firewall|FirewallPolicy|Windows Defender|DisableRealtimeMonitoring|SpynetReporting|ExploitGuard|CodeIntegrity|EnableVirtualization|\\UAC'
+$script:TwGuardRegex = 'DeviceGuard|SecureBoot|HypervisorEnforcedCodeIntegrity|FeatureSettingsOverride|Memory Management|\\Control\\CI\\|kernel\\.*Mitigation|Hyper-V|VirtualizationBasedSecurity|HVCI|MemoryIntegrity|IOMMU|\\TPM|\\VBS|\\DEP|DataExecutionPrevention|NoExecute|SmartScreen|EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|Windows[ ]?Update|NoAutoUpdate|DoNotConnectToWindowsUpdateInternetLocations|DeferQualityUpdates|Windows[ ]?Firewall|FirewallPolicy|Windows Defender|DisableAntiSpyware|DisableAntiVirus|DisableRealtimeMonitoring|SpynetReporting|ExploitGuard|CodeIntegrity|EnableVirtualization|\\UAC'
 $script:TwGuardTask = 'Windows Defender|WindowsUpdate|Windows Update|UpdateOrchestrator|MsMpEng|SecurityHealthSystray|SmartScreen|SecurityHealth|SecureBoot|BitLocker|DeviceGuard|Defender|FACEIT|EasyAntiCheat|BattlEye'
 
 # Keep the only permitted Defender operations separate from the declarative catalog.
@@ -587,6 +587,34 @@ $script:TwAllowedWuPolicies = @(
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferFeatureUpdatesPeriodInDays',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\RestartNotificationsAllowed2',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers'
+)
+
+# Strict allowlist of foreign-optimizer disabling policies/services that RestoreDefaults may undo.
+# RestoreDefaults can ONLY delete these disabling policy values or restore a Disabled guarded service to its Windows default.
+$script:TwRestoreDefaultServices = [ordered]@{
+    wuauserv              = @{ Group = 'wu'; Default = 'Manual' }
+    BITS                  = @{ Group = 'wu'; Default = 'Manual' }
+    DoSvc                 = @{ Group = 'wu'; Default = 'AutoDelayed' }
+    WinDefend             = @{ Group = 'defender'; Default = 'Automatic' }
+    SecurityHealthService = @{ Group = 'defender'; Default = 'Manual' }
+    wscsvc                = @{ Group = 'defender'; Default = 'AutoDelayed' }
+    mpssvc                = @{ Group = 'firewall'; Default = 'Automatic' }
+    BFE                   = @{ Group = 'firewall'; Default = 'Automatic' }
+    AppXSvc               = @{ Group = 'store'; Default = 'Manual' }
+    ClipSVC               = @{ Group = 'store'; Default = 'Manual' }
+    InstallService        = @{ Group = 'store'; Default = 'Manual' }
+}
+
+$script:TwRestoreDefaultPolicies = @(
+    @{ Group = 'wu';          Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU';                  Name = 'NoAutoUpdate';                                 BadValues = @(1) },
+    @{ Group = 'wu';          Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate';                     Name = 'DoNotConnectToWindowsUpdateInternetLocations'; BadValues = @(1) },
+    @{ Group = 'defender';    Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender';                          Name = 'DisableAntiSpyware';                           BadValues = @(1) },
+    @{ Group = 'defender';    Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender';                          Name = 'DisableAntiVirus';                             BadValues = @(1) },
+    @{ Group = 'defender';    Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection';     Name = 'DisableRealtimeMonitoring';                    BadValues = @(1) },
+    @{ Group = 'defender';    Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection';     Name = 'DisableBehaviorMonitoring';                    BadValues = @(1) },
+    @{ Group = 'defender';    Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection';     Name = 'DisableIOAVProtection';                        BadValues = @(1) },
+    @{ Group = 'smartscreen'; Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System';                            Name = 'EnableSmartScreen';                            BadValues = @(0) },
+    @{ Group = 'smartscreen'; Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System';                            Name = 'ShellSmartScreenLevel';                        BadValues = @('Off') }
 )
 
 function Test-TwProtectedValue([string]$Path, [string]$Name) {

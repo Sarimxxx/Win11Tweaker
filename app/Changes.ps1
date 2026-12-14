@@ -126,9 +126,95 @@ function New-TwOperation([object[]]$Tweaks, [bool]$Enable) {
     [pscustomobject]@{ Rows = $rows; Tweaks = $todo; Enable = $Enable }
 }
 
+function Test-TwRestoreDefaultItem($Item) {
+    if (-not $Item -or -not $Item.Kind) { throw 'GUARD: invalid restore item' }
+    if ($Item.Kind -eq 'DeletePolicy') {
+        $p = [string]$Item.Path
+        $n = [string]$Item.Name
+        $qualified = "$p\$n"
+        if ($script:TwAllowedWuPolicies -contains $qualified) { throw "GUARD: allowed policy $qualified" }
+        if (-not (Test-TwProtectedValue $p $n)) { throw "GUARD: unprotected policy $qualified" }
+        foreach ($rule in $script:TwRestoreDefaultPolicies) {
+            if ($rule.Path -ieq $p -and $rule.Name -ieq $n) { return $rule }
+        }
+        throw "GUARD: policy not allowlisted $qualified"
+    }
+    if ($Item.Kind -eq 'RestoreService') {
+        $sn = [string]$Item.Name
+        $target = [string]$Item.Target
+        if ($script:TwGuardServices -notcontains $sn) { throw "GUARD: service not guarded $sn" }
+        if (-not $script:TwRestoreDefaultServices.Contains($sn)) { throw "GUARD: service not allowlisted $sn" }
+        $rule = $script:TwRestoreDefaultServices[$sn]
+        if ($target -cne $rule.Default -or $target -cnotin 'Manual', 'AutoDelayed', 'Automatic') {
+            throw "GUARD: invalid restore target $sn -> $target"
+        }
+        return $rule
+    }
+    throw "GUARD: unknown restore kind $($Item.Kind)"
+}
+
+function Get-TwRestoreDefaultOperations([object[]]$Items) {
+    $rows = [Collections.Generic.List[object]]::new()
+    $todo = [Collections.Generic.List[object]]::new()
+    $seen = @{}
+    foreach ($item in @($Items)) {
+        if (-not $item) { continue }
+        $rule = Test-TwRestoreDefaultItem $item
+        if ($item.Kind -eq 'DeletePolicy') {
+            $dedup = ('pol|' + $item.Path + '\' + $item.Name).ToLowerInvariant()
+            if ($seen.ContainsKey($dedup)) { continue }
+            $seen[$dedup] = $true
+            $cur = Get-TwRegValue $item.Path $item.Name
+            if ($cur -is [string] -and $cur -eq $script:D) { continue }
+            $fake = [pscustomobject]@{ Id = ('restore.' + $rule.Group); Reboot = 'Reboot' }
+            $row = New-TwChangeRow $fake 'Policy' "$($item.Path)\$($item.Name)" $cur $script:D
+            if ($row) {
+                $rows.Add($row)
+                $todo.Add([pscustomobject]@{ Kind = 'DeletePolicy'; Path = [string]$item.Path; Name = [string]$item.Name; Group = $rule.Group })
+            }
+        } elseif ($item.Kind -eq 'RestoreService') {
+            $dedup = ('svc|' + $item.Name).ToLowerInvariant()
+            if ($seen.ContainsKey($dedup)) { continue }
+            $seen[$dedup] = $true
+            $cur = Get-TwSvcStart $item.Name
+            if ($cur -ne 'Disabled') { continue }
+            $fake = [pscustomobject]@{ Id = ('restore.' + $rule.Group); Reboot = 'Reboot' }
+            $row = New-TwChangeRow $fake 'Svc' $item.Name $cur $rule.Default
+            if ($row) {
+                $rows.Add($row)
+                $todo.Add([pscustomobject]@{ Kind = 'RestoreService'; Name = [string]$item.Name; Target = [string]$rule.Default; Group = $rule.Group })
+            }
+        }
+    }
+    return [pscustomobject]@{ Rows = $rows.ToArray(); Tweaks = @(); RestoreItems = $todo.ToArray(); Enable = $true }
+}
+
+function Invoke-TwRestoreDefaultItem($Item) {
+    $rule = Test-TwRestoreDefaultItem $Item
+    if ($Item.Kind -eq 'DeletePolicy') {
+        $h, $sub = Split-TwRegPath $Item.Path
+        $k = $h.OpenSubKey($sub, $true)
+        if ($k) {
+            try { $k.DeleteValue($Item.Name, $false) } finally { $k.Close() }
+        }
+        Write-TwLog ((Get-TwText 'health.restore.policyDone') -f "$($Item.Path)\$($Item.Name)") 'OK'
+        return $true
+    }
+    if ($Item.Kind -eq 'RestoreService') {
+        $arg = @{ Automatic = 'auto'; AutoDelayed = 'delayed-auto'; Manual = 'demand' }[$rule.Default]
+        if (-not $arg) { throw "GUARD: invalid restore mode $($rule.Default)" }
+        $out = & sc.exe config $Item.Name start= $arg 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "sc config $($Item.Name): $out" }
+        Write-TwLog ((Get-TwText 'health.restore.svcDone') -f $Item.Name, $rule.Default) 'OK'
+        return $true
+    }
+    return $false
+}
+
 function Get-TwOperations($Request) {
     $ErrorActionPreference = 'Stop'
     if ($Request.Kind -eq 'Snapshot') { Get-TwRestoreOperations $Request.Snapshot; return }
+    if ($Request.Kind -eq 'RestoreDefaults') { Get-TwRestoreDefaultOperations @($Request.Items); return }
     $basicOnly = ($Request.Experience -eq 'basic')
     $items = @(foreach ($t in $script:TwCatalog) {
         if ($Request.Kind -eq 'RevertAll') {
@@ -164,12 +250,26 @@ function Invoke-TwConfirmedPlan($Request, [object[]]$Approved) {
     if (-not $rows.Count -or (ConvertTo-Json -InputObject $rows -Compress) -cne (ConvertTo-Json -InputObject $Approved -Compress)) {
         throw (Get-TwText 'plan.stale')
     }
-    if ($Request.Batch -or $Request.Ids.Count -gt 1 -or $rows.Type -contains 'Appx' -or $Request.Kind -in 'Snapshot','Preset','Drift','Recommended','RevertAll') {
+    if ($Request.Batch -or $Request.Ids.Count -gt 1 -or $rows.Type -contains 'Appx' -or $Request.Kind -in 'Snapshot','Preset','Drift','Recommended','RevertAll','RestoreDefaults') {
         Protect-TwBatch $script:TwCatalog
     }
     $failed = 0; $applied = 0
     $needs = [Collections.Generic.List[string]]::new()
     foreach ($op in $operations) {
+        if ($op.PSObject.Properties['RestoreItems'] -and @($op.RestoreItems).Count) {
+            foreach ($ri in @($op.RestoreItems)) {
+                try {
+                    if (Invoke-TwRestoreDefaultItem $ri) {
+                        $applied++
+                        $needs.Add('Reboot')
+                    } else { $failed++ }
+                } catch {
+                    $failed++
+                    Write-TwLog $_.Exception.Message 'ERR'
+                }
+            }
+            continue
+        }
         if (-not $op.Tweaks.Count) { continue }
         $result = Invoke-TwTweakList $op.Tweaks $op.Enable
         $failed += $result.Failed

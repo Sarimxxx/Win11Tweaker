@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v2.3.0 — 2026-12-15
+
+### PC Check (read-only diagnostics and guided fixes)
+
+- Add the **PC Check** (`health`) page first in the **Optimization** group (visible in both Basic and Advanced modes) with a single background read-only scan, 10-minute result cache with timestamp, a transparent 0–100 score with an expandable "How it is calculated" module breakdown (modules without data never lower the score), and guided actions (Fix -> pending draft, Open Cleanup/Startup, Preview-backed mass restore).
+- Add **What slows down startup**: parses `Microsoft-Windows-Diagnostics-Performance/Operational` Events 100–110 over the last 30 days by XML `EventData` field names, groups top-5 slowdowns with average impact and count, offers disabling matched non-protected startup items via the existing Startup mechanism, explains driver/service delays without mutating them, and handles non-admin access denial and empty logs honestly.
+- Add **Disk health**: reads `Get-PhysicalDisk` and `Get-StorageReliabilityCounter` (displaying only metrics reported by the drive), evaluates wear, temperature, and read/write error verdicts against documented threshold constants, handles drives without SMART details, and flags system drives under 10% free space with an estimated savings preview from `Get-TwCleanupSummary`.
+- Add **Anti-cheat readiness**: shows the factual state of Secure Boot (`Confirm-SecureBootUEFI` with non-admin/Legacy BIOS handling), TPM, VBS/HVCI, DEP, Defender real-time protection, and guarded anti-cheat services (FACEIT, Vanguard, EasyAntiCheat, BattlEye) alongside click-only HTTPS links to official requirement pages, without fabricating a ready/not-ready verdict or changing security settings automatically.
+- Add **Other optimizer traces**: detects disabling foreign registry policies (`NoAutoUpdate`, `DisableAntiSpyware`, `DisableRealtimeMonitoring`, `EnableSmartScreen`, etc.), disabled core guarded services (`wuauserv`, `BITS`, `DoSvc`, Defender/Firewall/Store services), and missing Microsoft Store (Microsoft guide link only, no auto-reinstall), excluding Win11 Tweaker's own catalog, `TwAllowedWuPolicies`, and `applied.json`, and adds a strict allowlisted `RestoreDefaults` operation in `app/Changes.ps1` gated by `Start-TwPreview` and mandatory `Protect-TwBatch`.
+
 ## v2.2.0 — 2026-12-15
 
 ### One-button batch apply and draft mode

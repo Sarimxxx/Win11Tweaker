@@ -8,7 +8,7 @@ $files = @(
     'docs/Myths.md','docs/Windows10.md','docs/screenshot.png',
     'config/app.json','config/ooshutup10-claude.cfg','config/donate.example.json',
     'app/UI.xaml','app/Catalog.ps1','app/Changes.ps1','app/Cleanup.ps1','app/Core.ps1',
-    'app/History.ps1','app/Lang.ps1','app/Metrics.ps1','app/Mover.ps1','app/Options.ps1',
+    'app/Health.ps1','app/History.ps1','app/Lang.ps1','app/Metrics.ps1','app/Mover.ps1','app/Options.ps1',
     'app/Presets.ps1','app/Profiles.ps1','app/Refresh.ps1','app/Repair.ps1','app/Settings.ps1',
     'app/Support.ps1','app/System.ps1','app/ToolsUI.ps1','app/Tweaker.ps1','app/Version.ps1'
 )
