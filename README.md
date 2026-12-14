@@ -3,10 +3,10 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![PowerShell](https://img.shields.io/badge/Windows_PowerShell-5.1-23568B)
 ![WPF](https://img.shields.io/badge/UI-WPF-5753A3)
-![Languages](https://img.shields.io/badge/languages-EN_%7C_RU_%7C_KK-24735C)
+![Languages](https://img.shields.io/badge/languages-8_(EN|RU|KK|ES|PT--BR|DE|TR|ZH--CN)-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
 
-Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 126 tweaks (split into **Basic** and **Advanced** experience levels), 10 modes, 12 cleanup categories, 12 relocation options and 12 repair and diagnostic actions. Availability depends on your PC.
+Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 127 tweaks (split into **Basic** and **Advanced** experience levels), 11 modes (including **Simple PC**), 12 cleanup categories, 12 relocation options, 12 repair and diagnostic actions, an opt-in curated **Programs** installer (`winget`), a **New laptop in 10 minutes** setup wizard, **Emergency undo** script export, live light/dark/system themes, and laptop **Battery mode** power plan switching. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
@@ -38,7 +38,7 @@ Check what will change, keep a local record, and see which settings change again
 | Возможность | Win11 Tweaker | WinUtil | Sophia Script | Win11Debloat | O&O ShutUp10++ | Optimizer |
 |---|---|---|---|---|---|---|
 | GUI | WPF | Окно с вкладками | Отдельный Wrapper | Да | Да | Да |
-| Режимы | 10, включая Custom | Minimal, Standard, Advanced | Пресеты Wrapper | Default, импорт настроек | Рекомендуемые настройки | Шаблоны автоматизации |
+| Режимы | 11, включая Simple PC и Custom | Minimal, Standard, Advanced | Пресеты Wrapper | Default, импорт настроек | Рекомендуемые настройки | Шаблоны автоматизации |
 | Windows 10 и 11 | Обе, фильтр по сборке | В актуальном руководстве только 11 | Отдельные выпуски | Обе | Обе | Обе |
 | Anti-cheat Guard каталога | Проверяет параметры, службы и задачи | ? | ? | ? | ? | ? |
 | Предпросмотр | Текущее и целевое значение, CLI `-WhatIf` | Просмотр твиков | Выбор функций в Wrapper | Review Changes | Описания и рекомендации | ? |
@@ -46,7 +46,7 @@ Check what will change, keep a local record, and see which settings change again
 | Drift-check | При запуске, CLI, опциональная задача | ? | ? | ? | Мониторинг в Premium | ? |
 | Полный откат | Revert all с исключениями, снимки | Undo для большинства твиков | Возврат к стандартным настройкам | Отмена настроек, приложения отдельно | Сброс отдельных настроек | ? |
 | Запуск без дополнительных загрузок | Локальный ZIP | В Quick Start загрузка скрипта | Архив, отдельные функции загружают файлы | Есть запуск из ZIP | Portable | Есть EXE и загрузка приложений |
-| Языки UI | EN, RU, KK | ? | Wrapper EN, DE, RU | EN, RU, DE и другие | EN, RU, FR и другие | 24 по README |
+| Языки UI | 8: EN, RU, KK, ES, PT-BR, DE, TR, ZH-CN | ? | Wrapper EN, DE, RU | EN, RU, DE и другие | EN, RU, FR и другие | 24 по README |
 
 Для отката указан документированный охват. Восстановление всех файлов и исходных значений не подразумевается. Строка о загрузках описывает способы поставки и запуска. Сетевой трафик сторонних программ не измерялся.
 
@@ -89,6 +89,7 @@ If Windows marked the files as downloaded, inspect them first. Unblock only the 
 | `privacy` | Privacy settings and diagnostics |
 | `laptop`, `lowend` | Battery-oriented settings or a lower-resource PC |
 | `work` | A work environment |
+| `simple` | Simple PC for seniors and children (no ads/tips + 125% text scale) |
 | `custom` | Your saved selection |
 
 The first mode is primary. Additional modes extend the selection. Duplicate IDs merge, unavailable settings are filtered out and conflicts block application. For example, `esports` conflicts with `gaming` and `laptop`. Inspect the suggested mode before applying. Importing a `.w11t.json` profile stages its selection for review. It cannot supply new scripts.
@@ -99,11 +100,12 @@ Win11 Tweaker starts in **Basic** experience level by default so everyday users 
 
 | Page | What you can review or change |
 | --- | --- |
-| PC Check | Read-only system diagnostics with a transparent 0–100 score, 10-minute cache, boot slowdowns, drive health, anti-cheat component status, and foreign optimizer trace cleanup |
+| PC Check | Read-only system diagnostics with a transparent 0–100 score, 10-minute cache, boot slowdowns, drive health, anti-cheat component status, GPU driver age with official vendor links, and foreign optimizer trace cleanup |
 | Modes | Review a suggested mode, add-ons, conflicts and available tweaks (Advanced preset tweaks are automatically skipped in Basic mode) |
-| Results | Compare boot time, process count, RAM, running services, startup entries and Temp size. Export a Markdown table. |
+| Results | Compare boot time, process count, RAM, running services, startup entries and Temp size. Export a Markdown table or a 1200×630 PNG result card without personal data. |
+| Programs | *(Opt-in)* Install popular official apps via Microsoft `winget` from a curated catalog of verified IDs, staged in the same draft with a single license confirmation |
 | Repair | Inspect storage and reliability, generate reports or explicitly run diagnostics and repair tools |
-| Overview | OS build, CPU, memory, GPUs, available space, protection status and one-click recommended actions |
+| Overview | OS build, CPU, memory, GPUs, available space, protection status, one-click recommended actions, and the **New laptop in 10 minutes** wizard |
 | Security | File extensions, AutoPlay and explicit actions to enable Defender protection |
 | Performance | Window effects, startup delay, background apps, hibernation and supported power modes |
 | Gaming | Game Mode, recording, mouse settings, GPU scheduling and CS2 graphics preference when detected |
@@ -116,11 +118,12 @@ Win11 Tweaker starts in **Basic** experience level by default so everyday users 
 | Cleanup | Automatic background size calculation, expandable list of deleted paths, sticky summary bar and confirmed deletion |
 | Move folders | *(Advanced)* Select a destination, move supported folders and restore them to their original location |
 | O&O ShutUp10++ | *(Advanced)* Review and explicitly import the optional privacy profile |
-| Backup and restore | Create a restore point, export registry keys, inspect logs and access the double-confirmed Danger Zone rollback |
+| Backup and restore | Create a restore point, export registry keys, save a standalone `Win11Tweaker-Undo.ps1` emergency rollback script to the Desktop, inspect logs and access the double-confirmed Danger Zone rollback |
+| Settings | Experience level (Basic/Advanced), live System/Dark/Light theme (plus High Contrast), opt-in Programs (`winget`), laptop Battery mode power-plan auto-switching, drift task, and backup retention |
 
 ### Language and local files
 
-The first run uses Russian for Russian UI cultures, Kazakh for Kazakh UI cultures and English otherwise. The header button switches languages. The CLI uses the same saved language. `-Language en`, `-Language ru` or `-Language kk` overrides it for one invocation.
+Win11 Tweaker ships with 8 languages (**EN**, **RU**, **KK**, **ES**, **PT-BR**, **DE**, **TR**, **ZH-CN**) and auto-detects the initial language from your Windows UI culture (`ru`, `kk`, `es`, `pt-*` → `pt-BR`, `de`, `tr`, `zh-CN`/`zh-SG`/`zh-Hans*` → `zh-CN`, otherwise `en`). The header button switches languages live; `-Language <code>` overrides it for one CLI invocation. Themes (**System**, **Dark**, **Light**, plus automatic Windows High Contrast) switch without restarting.
 
 The app stores `language`, `targetDrive` and `logDir` in `config/settings.json`. Local snapshots and drift records live in `history/`. It uses `logs/` and `backups/` beside the launcher when writable. Otherwise it uses `%LOCALAPPDATA%\Win11Tweaker`. Keep the data folder, including `config/moves.json`, until you have restored any moved folders. Avoid sharing these files. The read-only checks do not create them.
 

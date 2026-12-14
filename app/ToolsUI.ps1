@@ -837,6 +837,88 @@ function Show-TwSettings {
     })
     Add-TwContent (New-TwRow @($task))
     Add-TwContent (New-TwTextBlock (Get-TwText 'drift.taskHint') 12.5 'Muted')
+
+    if ($script:State -and $script:State.Sys -and $script:State.Sys.DeviceType -eq 'Laptop') {
+        Add-TwHeader (Get-TwText 'settings.powerModeHeader')
+        Add-TwContent (New-TwTextBlock (Get-TwText 'settings.powerModeHint') 12.5 'Muted')
+        $schemes = if ($SelfTest) {
+            @(
+                [pscustomobject]@{ Guid = '381b4222-f694-41f0-9685-ff5bb260df2e'; Name = 'Balanced'; Active = $true }
+                [pscustomobject]@{ Guid = 'a1841308-3541-4fab-bc81-f71556f20b4a'; Name = 'Power saver'; Active = $false }
+                [pscustomobject]@{ Guid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'; Name = 'High performance'; Active = $false }
+            )
+        } else { @(Get-TwPowerSchemes) }
+        $pmTaskAvailable = $true
+        $pmTaskChecked = [bool]$script:TwSettings.batteryModeEnabled
+        if (-not $SelfTest) {
+            try { $pmTaskChecked = $pmTaskChecked -and (Test-TwPowerTask) }
+            catch { $pmTaskAvailable = $false }
+        }
+        if (-not $schemes.Count -or -not $pmTaskAvailable) {
+            Add-TwContent (New-TwTextBlock (Get-TwText 'powerMode.unavailable') 12.5 'Warning')
+        } else {
+            $pmCheck = [Windows.Controls.CheckBox]::new(); $pmCheck.Style = $win.FindResource('Check')
+            $pmCheck.Content = Get-TwText 'settings.powerModeEnable'
+            $pmCheck.IsChecked = $pmTaskChecked
+            if (Get-Command Set-TwAutomationName -ErrorAction SilentlyContinue) { Set-TwAutomationName $pmCheck (Get-TwText 'settings.powerModeEnable') }
+            Add-TwContent (New-TwRow @($pmCheck))
+
+            $cbBat = [Windows.Controls.ComboBox]::new(); $cbBat.MinWidth = 240; $cbBat.ItemsSource = $schemes; $cbBat.DisplayMemberPath = 'Name'
+            $cbAc = [Windows.Controls.ComboBox]::new(); $cbAc.MinWidth = 240; $cbAc.ItemsSource = $schemes; $cbAc.DisplayMemberPath = 'Name'
+            if (Get-Command Set-TwAutomationName -ErrorAction SilentlyContinue) {
+                Set-TwAutomationName $cbBat (Get-TwText 'settings.powerModeBattery')
+                Set-TwAutomationName $cbAc (Get-TwText 'settings.powerModeAc')
+            }
+            $batIdx = 0; $acIdx = 0
+            for ($si = 0; $si -lt $schemes.Count; $si++) {
+                if ($schemes[$si].Guid -ceq $script:TwSettings.batterySchemeGuid) { $batIdx = $si }
+                if ($schemes[$si].Guid -ceq $script:TwSettings.acSchemeGuid) { $acIdx = $si }
+            }
+            $cbBat.SelectedIndex = $batIdx
+            $cbAc.SelectedIndex = $acIdx
+            $lblBat = New-TwTextBlock (Get-TwText 'settings.powerModeBattery') 13 'TextSecondary'
+            $lblBat.VerticalAlignment = 'Center'; $lblBat.Width = 210
+            $lblAc = New-TwTextBlock (Get-TwText 'settings.powerModeAc') 13 'TextSecondary'
+            $lblAc.VerticalAlignment = 'Center'; $lblAc.Width = 210
+            $rBat = New-TwRow @($lblBat, $cbBat); $rBat.Margin = New-TwThickness 0 8 0 0
+            $rAc = New-TwRow @($lblAc, $cbAc); $rAc.Margin = New-TwThickness 0 6 0 0
+            Add-TwContent $rBat
+            Add-TwContent $rAc
+
+            $pmSave = New-TwButton (Get-TwText 'settings.powerModeSave')
+            $pmSave.HorizontalAlignment = 'Left'; $pmSave.Margin = New-TwThickness 0 10 0 0
+            $pmSave.Tag = @{ Enable = $pmCheck; Bat = $cbBat; Ac = $cbAc }
+            $pmSave.Add_Click({
+                param($sender, $e)
+                $ctl = $sender.Tag
+                $en = [bool]$ctl.Enable.IsChecked
+                $bSel = $ctl.Bat.SelectedItem
+                $aSel = $ctl.Ac.SelectedItem
+                $oldEn = $script:TwSettings.batteryModeEnabled
+                $oldBat = $script:TwSettings.batterySchemeGuid
+                $oldAc = $script:TwSettings.acSchemeGuid
+                $script:TwSettings.batteryModeEnabled = $en
+                $script:TwSettings.batterySchemeGuid = if ($bSel) { [string]$bSel.Guid } else { '' }
+                $script:TwSettings.acSchemeGuid = if ($aSel) { [string]$aSel.Guid } else { '' }
+                try {
+                    if (-not $SelfTest) {
+                        Save-TwSettings
+                        Set-TwPowerTask $en
+                    }
+                    [void](Show-TwMessage (Get-TwText 'settings.powerModeSaved'))
+                } catch {
+                    $script:TwSettings.batteryModeEnabled = $oldEn
+                    $script:TwSettings.batterySchemeGuid = $oldBat
+                    $script:TwSettings.acSchemeGuid = $oldAc
+                    $ctl.Enable.IsChecked = $oldEn
+                    if (-not $SelfTest) { try { Save-TwSettings } catch {} }
+                    [void](Show-TwMessage $_.Exception.Message 'OK' 'Warning')
+                }
+            })
+            Add-TwContent $pmSave
+        }
+    }
+
     Add-TwHeader (Get-TwText 'settings.retention')
     Add-TwContent (New-TwTextBlock (Get-TwText 'settings.days') 12.5 'Muted')
     $inputDays = [Windows.Controls.TextBox]::new()

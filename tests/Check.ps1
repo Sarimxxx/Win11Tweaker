@@ -2482,3 +2482,180 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         if (Test-Path -LiteralPath $stage11Base) { Remove-Item -LiteralPath $stage11Base -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+# Stage 12 checks: battery mode task scheduler mock, foreign protection, hidden on PC, powercfg mock, GPU driver check, v3.0.0
+& {
+    . (Join-Path $app 'Options.ps1')
+    . (Join-Path $app 'Health.ps1')
+    . (Join-Path $app 'Support.ps1')
+    . (Join-Path $app 'ToolsUI.ps1')
+    . (Join-Path $app 'Version.ps1')
+    if ($script:TwVersion -cne '3.0.0') { throw "Expected version 3.0.0, got $script:TwVersion" }
+
+    # 1. Locale-agnostic powercfg /list parser (EN + RU)
+    $rawSchemes = @"
+Existing Power Schemes (* Active)
+-----------------------------------
+Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced) *
+GUID схемы питания: a1841308-3541-4fab-bc81-f71556f20b4a  (Экономия энергии)
+GUID схемы питания: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Высокая производительность)
+"@
+    $parsedSchemes = @(ConvertFrom-TwPowerSchemeList $rawSchemes)
+    if ($parsedSchemes.Count -ne 3 -or -not $parsedSchemes[0].Active -or $parsedSchemes[1].Guid -cne 'a1841308-3541-4fab-bc81-f71556f20b4a') {
+        throw 'powercfg /list parser failed'
+    }
+
+    # 2. Power task spec: Kernel-Power EventID 105, non-elevated current user, -ApplyPowerMode only
+    $pSpec = Get-TwPowerTaskSpec
+    if ($pSpec.Source -cne 'Win11Tweaker.PowerMode' -or $pSpec.Subscription -notmatch 'Microsoft-Windows-Kernel-Power' -or
+        $pSpec.Subscription -notmatch 'EventID=105' -or $pSpec.Arguments -notmatch '-ApplyPowerMode') {
+        throw 'Invalid power task spec'
+    }
+
+    # 3. Mock Task Scheduler: create, verify non-elevated RunLevel=0, delete, foreign task protection
+    & {
+        $store = @{}
+        $mockFolder = [pscustomobject]@{ _store = $store }
+        $mockFolder | Add-Member ScriptMethod GetTasks { param($f) @($this._store.Values) }
+        $mockFolder | Add-Member ScriptMethod DeleteTask { param($name, $f) $this._store.Remove($name) }
+        $mockFolder | Add-Member ScriptMethod RegisterTaskDefinition {
+            param($name, $def, $flags, $user, $pw, $logon)
+            $this._store[$name] = [pscustomobject]@{ Name = $name; Definition = $def; Enabled = $true; Flags = $flags; Logon = $logon }
+        }
+        $mockSvc = [pscustomobject]@{ _folder = $mockFolder }
+        $mockSvc | Add-Member ScriptMethod Connect {}
+        $mockSvc | Add-Member ScriptMethod GetFolder { param($p) $this._folder }
+        $mockSvc | Add-Member ScriptMethod NewTask {
+            param($f)
+            $actions = [pscustomobject]@{ _list = [Collections.Generic.List[object]]::new() }
+            $actions | Add-Member ScriptProperty Count { $this._list.Count }
+            $actions | Add-Member ScriptMethod Create { param($t) $a = [pscustomobject]@{ Path=''; Arguments='' }; $this._list.Add($a); return $a }
+            $actions | Add-Member ScriptMethod Item { param($idx) $this._list[$idx - 1] }
+            $triggers = [pscustomobject]@{ _list = [Collections.Generic.List[object]]::new() }
+            $triggers | Add-Member ScriptMethod Create { param($t) $tr = [pscustomobject]@{ Subscription=''; Delay='' }; $this._list.Add($tr); return $tr }
+            [pscustomobject]@{
+                RegistrationInfo = [pscustomobject]@{ Source=''; Description='' }
+                Settings = [pscustomobject]@{ ExecutionTimeLimit=''; DisallowStartIfOnBatteries=$true; StopIfGoingOnBatteries=$true }
+                Principal = [pscustomobject]@{ UserId=''; LogonType=0; RunLevel=1 }
+                Triggers = $triggers
+                Actions = $actions
+            }
+        }
+        function New-TwScheduler { return $mockSvc }
+
+        if (Test-TwPowerTask) { throw 'Power task should not exist initially' }
+        Set-TwPowerTask $true
+        if (-not (Test-TwPowerTask)) { throw 'Power task was not created' }
+        $reg = $store[$pSpec.Name]
+        if ($reg.Definition.Principal.RunLevel -ne 0 -or $reg.Definition.Principal.LogonType -ne 3 -or
+            $reg.Definition.RegistrationInfo.Source -cne 'Win11Tweaker.PowerMode') {
+            throw 'Power task principal or source invalid (must be non-elevated current user)'
+        }
+        Set-TwPowerTask $false
+        if (Test-TwPowerTask) { throw 'Power task was not deleted' }
+
+        # Foreign task with same name must never be overwritten or deleted
+        $foreignDef = [pscustomobject]@{ RegistrationInfo = [pscustomobject]@{ Source = 'Foreign.App' } }
+        $store[$pSpec.Name] = [pscustomobject]@{ Name = $pSpec.Name; Definition = $foreignDef; Enabled = $true }
+        Assert-TwRejected { $null = Test-TwPowerTask } 'foreign power task test'
+        Assert-TwRejected { Set-TwPowerTask $true } 'foreign power task create'
+        Assert-TwRejected { Set-TwPowerTask $false } 'foreign power task delete'
+        if (-not $store.ContainsKey($pSpec.Name) -or $store[$pSpec.Name].Definition.RegistrationInfo.Source -cne 'Foreign.App') {
+            throw 'Foreign power task was modified or deleted'
+        }
+    }
+
+    # 4. Invoke-TwApplyPowerMode with mocked Invoke-TwPowerCfgSetActive (battery, AC, opt-in off, missing event/battery)
+    & {
+        $appliedGuids = [Collections.Generic.List[string]]::new()
+        function Invoke-TwPowerCfgSetActive([string]$Guid) { $appliedGuids.Add($Guid); return $true }
+        function Get-TwPowerOnBattery { return $null }
+        $oldEn = $script:TwSettings.batteryModeEnabled
+        $oldBat = $script:TwSettings.batterySchemeGuid
+        $oldAc = $script:TwSettings.acSchemeGuid
+        try {
+            $batGuid = 'a1841308-3541-4fab-bc81-f71556f20b4a'
+            $acGuid  = '381b4222-f694-41f0-9685-ff5bb260df2e'
+            $script:TwSettings.batteryModeEnabled = $false
+            $script:TwSettings.batterySchemeGuid = $batGuid
+            $script:TwSettings.acSchemeGuid = $acGuid
+            if ($null -ne (Invoke-TwApplyPowerMode -OnBattery $true) -or $appliedGuids.Count -ne 0) { throw 'Disabled battery mode invoked powercfg' }
+
+            $script:TwSettings.batteryModeEnabled = $true
+            $rBat = Invoke-TwApplyPowerMode -OnBattery $true
+            $rAc  = Invoke-TwApplyPowerMode -OnBattery $false
+            $rNull = Invoke-TwApplyPowerMode
+            if (-not $rBat.Applied -or $rBat.Guid -cne $batGuid -or -not $rAc.Applied -or $rAc.Guid -cne $acGuid -or
+                $null -ne $rNull -or $appliedGuids.Count -ne 2) {
+                throw 'Invoke-TwApplyPowerMode dispatch mismatch'
+            }
+        } finally {
+            $script:TwSettings.batteryModeEnabled = $oldEn
+            $script:TwSettings.batterySchemeGuid = $oldBat
+            $script:TwSettings.acSchemeGuid = $oldAc
+        }
+    }
+
+    # 5. Desktop (DeviceType=PC) hides Battery mode in Show-TwSettings; Laptop shows it
+    & {
+        $SelfTest = $true
+        $win = [Windows.Window]::new()
+        $win.Resources = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
+        $ui = @{ PageTitle = [Windows.Controls.TextBlock]::new(); PageHint = [Windows.Controls.TextBlock]::new(); ContentHost = [Windows.Controls.StackPanel]::new() }
+        $script:Bc = [Windows.Media.BrushConverter]::new(); $script:Brushes = @{}
+        $script:DonationMethods = @(); $script:Release = $null; $script:IsAdmin = $false
+        $guiAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null)
+        $helpers = 'Get-TwBrush','New-TwButton','New-TwRow','New-TwTextBlock','New-TwThickness','New-TwCard','Add-TwContent','Add-TwHeader','Set-TwAutomationName'
+        foreach ($fn in $guiAst.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $helpers }, $true)) {
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        $hdrText = Get-TwText 'settings.powerModeHeader'
+        $script:State = @{ Sys = @{ DeviceType = 'PC' } }
+        $ui.ContentHost.Children.Clear()
+        Show-TwSettings
+        $pcHasPower = @($ui.ContentHost.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] -and $_.Text -ceq $hdrText }).Count -gt 0
+        if ($pcHasPower) { throw 'Battery mode shown on desktop PC' }
+
+        $script:State = @{ Sys = @{ DeviceType = 'Laptop' } }
+        $ui.ContentHost.Children.Clear()
+        Show-TwSettings
+        $lapHasPower = @($ui.ContentHost.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] -and $_.Text -ceq $hdrText }).Count -gt 0
+        if (-not $lapHasPower) { throw 'Battery mode hidden on Laptop' }
+    }
+
+    # 6. GPU Driver diagnosis: outdated (>12m), fresh (<12m), unknown date (0 penalty), HTTPS-only vendor links
+    $refNow = [datetime]::new(2026, 12, 15, 0, 0, 0, [DateTimeKind]::Utc)
+    foreach ($k in 'NvidiaDrivers', 'AmdDrivers', 'IntelDrivers') {
+        if (-not (Test-TwHttpsUrl $script:TwHealthLinks[$k])) { throw "Non-HTTPS GPU link: $k" }
+    }
+    $gpuOld = Get-TwGpuDriverDiagnosis -Now $refNow -Controllers @(
+        [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 4060'; DriverVersion = '31.0.15.3623'; DriverDate = [datetime]::new(2025, 1, 10, 0, 0, 0, [DateTimeKind]::Utc) }
+    )
+    if ($gpuOld.Findings.Count -ne 1 -or $gpuOld.EarnedPoints -ge 10 -or $gpuOld.Findings[0].ActionKind -cne 'Link' -or
+        $gpuOld.Findings[0].ActionData -cne $script:TwHealthLinks.NvidiaDrivers) {
+        throw 'Outdated NVIDIA GPU diagnosis failed'
+    }
+    $gpuAmdOld = Get-TwGpuDriverDiagnosis -Now $refNow -Controllers @(
+        [pscustomobject]@{ Name = 'AMD Radeon RX 7800 XT'; DriverVersion = '31.0.22000.1'; DriverDate = '20240501000000.000000-000' }
+    )
+    if ($gpuAmdOld.Findings.Count -ne 1 -or $gpuAmdOld.Findings[0].ActionData -cne $script:TwHealthLinks.AmdDrivers) {
+        throw 'Outdated AMD GPU DMTF date diagnosis failed'
+    }
+    $gpuIntelOld = Get-TwGpuDriverDiagnosis -Now $refNow -Controllers @(
+        [pscustomobject]@{ Name = 'Intel Iris Xe Graphics'; DriverVersion = '31.0.101.4000'; DriverDate = '20240115000000.000000-000' }
+    )
+    if ($gpuIntelOld.Findings.Count -ne 1 -or $gpuIntelOld.Findings[0].ActionData -cne $script:TwHealthLinks.IntelDrivers) {
+        throw 'Outdated Intel GPU diagnosis failed'
+    }
+    $gpuFresh = Get-TwGpuDriverDiagnosis -Now $refNow -Controllers @(
+        [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 4060'; DriverVersion = '32.0.15.6614'; DriverDate = [datetime]::new(2026, 10, 1, 0, 0, 0, [DateTimeKind]::Utc) }
+    )
+    if ($gpuFresh.Findings.Count -ne 0 -or $gpuFresh.EarnedPoints -ne 10) { throw 'Fresh GPU diagnosis failed' }
+
+    $gpuUnknown = Get-TwGpuDriverDiagnosis -Now $refNow -Controllers @(
+        [pscustomobject]@{ Name = 'Generic GPU'; DriverVersion = '1.0'; DriverDate = $null }
+    )
+    if ($gpuUnknown.Findings.Count -ne 0 -or $gpuUnknown.EarnedPoints -ne 10) { throw 'Unknown GPU driver date must have 0 penalty' }
+
+    'PASS Stage 12: battery mode mock scheduler/foreign protection/desktop hidden/powercfg dispatch, GPU driver check (>12m, fresh, unknown=0 penalty, HTTPS links), v3.0.0'
+}

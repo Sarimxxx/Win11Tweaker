@@ -21,6 +21,9 @@ $script:TwHealthLinks = [ordered]@{
     Vanguard       = 'https://support-valorant.riotgames.com/hc/en-us/articles/16941220890899-Addressing-VAN9001-or-VAN9003-Error-Codes-on-Windows-11'
     EasyAntiCheat  = 'https://www.easy.ac/en-us/support/'
     MicrosoftStore = 'https://support.microsoft.com/windows/microsoft-store-doesn-t-open-126a875d-8b72-def1-0af6-d325276a058b'
+    NvidiaDrivers  = 'https://www.nvidia.com/Download/index.aspx'
+    AmdDrivers     = 'https://www.amd.com/en/support/download/drivers.html'
+    IntelDrivers   = 'https://www.intel.com/content/www/us/en/download-center/home.html'
 }
 
 function Test-TwHealthCacheFresh($Report, [datetime]$Now = [datetime]::UtcNow, [int]$TtlMinutes = $script:TwHealthCacheMinutes) {
@@ -1054,6 +1057,108 @@ function Get-TwOptimizerTraces {
         -Summary $summary -Findings $findings.ToArray() -RestoreItems $restoreItems.ToArray())
 }
 
+function Get-TwGpuVendorInfo([string]$AdapterName) {
+    if (-not $AdapterName) { return $null }
+    $n = $AdapterName.ToLowerInvariant()
+    if ($n -match 'nvidia|geforce|quadro|\brtx\b|\bgtx\b') {
+        return [pscustomobject]@{ Vendor = 'NVIDIA'; Url = $script:TwHealthLinks.NvidiaDrivers }
+    }
+    if ($n -match '\bamd\b|radeon|firepro') {
+        return [pscustomobject]@{ Vendor = 'AMD'; Url = $script:TwHealthLinks.AmdDrivers }
+    }
+    if ($n -match '\bintel\b|iris|uhd graphics|hd graphics|\barc\b') {
+        return [pscustomobject]@{ Vendor = 'Intel'; Url = $script:TwHealthLinks.IntelDrivers }
+    }
+    return $null
+}
+
+function ConvertFrom-TwDriverDate($Value) {
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) {
+        if ($Value.Year -ge 2000 -and $Value.Year -le 2100) { return $Value.ToUniversalTime() }
+        return $null
+    }
+    $s = ([string]$Value).Trim()
+    if ($s -match '^(\d{4})(\d{2})(\d{2})') {
+        try {
+            $dt = [datetime]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], 0, 0, 0, [DateTimeKind]::Utc)
+            if ($dt.Year -ge 2000 -and $dt.Year -le 2100) { return $dt }
+        } catch {}
+    }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParse($s, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+        if ($parsed.Year -ge 2000 -and $parsed.Year -le 2100) { return $parsed.ToUniversalTime() }
+    }
+    return $null
+}
+
+function Get-TwGpuDriverDiagnosis {
+    param(
+        [object[]]$Controllers,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+    $title = Get-TwText 'health.mod.gpu'
+    $adapters = if ($PSBoundParameters.ContainsKey('Controllers')) {
+        @($Controllers)
+    } else {
+        try {
+            @(Get-CimInstance -ClassName Win32_VideoController -Property Name,DriverVersion,DriverDate -ErrorAction Stop)
+        } catch { @() }
+    }
+    $hardware = @($adapters | Where-Object {
+        $_ -and $_.Name -and $_.Name -notmatch 'Microsoft Basic Display|Microsoft Remote Display|Virtual Display|Meta Virtual|Parsec|Citrix|IddSampleDriver'
+    })
+    if (-not $hardware.Count) { $hardware = @($adapters | Where-Object { $_ -and $_.Name }) }
+    if (-not $hardware.Count) {
+        return (New-TwHealthModule -Id 'gpu' -Title $title -MaxPoints 10 -EarnedPoints 0 -HasData $false -Summary (Get-TwText 'health.gpu.noAdapters'))
+    }
+
+    $earned = 10
+    $findings = [Collections.Generic.List[object]]::new()
+    $notes = [Collections.Generic.List[string]]::new()
+    $names = [Collections.Generic.List[string]]::new()
+    $nowUtc = $Now.ToUniversalTime()
+    $cutoff = $nowUtc.AddMonths(-12)
+
+    foreach ($gpu in $hardware) {
+        $name = ([string]$gpu.Name).Trim()
+        $ver = if ($gpu.DriverVersion) { ([string]$gpu.DriverVersion).Trim() } else { '?' }
+        $names.Add($name)
+        $dt = ConvertFrom-TwDriverDate $gpu.DriverDate
+        if ($null -eq $dt) {
+            # Unknown date: explicitly zero penalty points
+            $notes.Add(((Get-TwText 'health.gpu.unknownDate') -f $name))
+            continue
+        }
+        if ($dt -lt $cutoff) {
+            $months = [int][math]::Max(13, [math]::Floor(($nowUtc - $dt).TotalDays / 30.4375))
+            $earned = [math]::Max(0, $earned - 5)
+            $vendor = Get-TwGpuVendorInfo $name
+            $actKind = if ($vendor) { 'Link' } else { '' }
+            $actData = if ($vendor) { $vendor.Url } else { $null }
+            $actLabel = if ($vendor) { (Get-TwText 'health.gpu.linkVendor') -f $vendor.Vendor } else { '' }
+            $findings.Add([pscustomobject]@{
+                What        = ((Get-TwText 'health.gpu.outdatedWhat') -f $name, $months, $ver)
+                Why         = (Get-TwText 'health.gpu.outdatedWhy')
+                Severity    = 'Warn'
+                ActionKind  = $actKind
+                ActionData  = $actData
+                ActionLabel = $actLabel
+            })
+        }
+    }
+
+    $summary = if ($findings.Count -gt 0) {
+        $findings[0].What
+    } elseif ($notes.Count -gt 0 -and $notes.Count -eq $hardware.Count) {
+        $notes[0]
+    } else {
+        (Get-TwText 'health.gpu.ok') -f ($names -join ', ')
+    }
+    return (New-TwHealthModule -Id 'gpu' -Title $title -MaxPoints 10 -EarnedPoints $earned -HasData $true `
+        -Summary $summary -Note ($notes -join ' ') -Findings $findings.ToArray())
+}
+
 function Invoke-TwHealthCheck {
     param(
         [hashtable]$TweakStates = $null,
@@ -1061,14 +1166,16 @@ function Invoke-TwHealthCheck {
     )
     Send-TwProgress 15 (Get-TwText 'health.mod.boot')
     $mBoot = Get-TwBootDiagnosis -TweakStates $TweakStates
-    Send-TwProgress 40 (Get-TwText 'health.mod.disk')
+    Send-TwProgress 35 (Get-TwText 'health.mod.disk')
     $mDisk = Get-TwDiskDiagnosis -CleanupSizes $CleanupSizes
-    Send-TwProgress 65 (Get-TwText 'health.mod.anticheat')
+    Send-TwProgress 55 (Get-TwText 'health.mod.anticheat')
     $mAc = Get-TwAntiCheatDiagnosis
-    Send-TwProgress 85 (Get-TwText 'health.mod.traces')
+    Send-TwProgress 75 (Get-TwText 'health.mod.traces')
     $mTraces = Get-TwOptimizerTraces -TweakStates $TweakStates
+    Send-TwProgress 90 (Get-TwText 'health.mod.gpu')
+    $mGpu = Get-TwGpuDriverDiagnosis
 
-    $modules = @($mBoot, $mDisk, $mAc, $mTraces)
+    $modules = @($mBoot, $mDisk, $mAc, $mTraces, $mGpu)
     $score = Get-TwHealthScore $modules
     $nowUtc = [datetime]::UtcNow
     Send-TwProgress 100 (Get-TwText 'nav.health')
@@ -1106,7 +1213,12 @@ function Get-TwHealthSampleReport {
         -ServiceFixture @{ wuauserv = 'Disabled'; BITS = 'Manual'; DoSvc = 'AutoDelayed'; WinDefend = 'Automatic'; SecurityHealthService = 'Manual'; wscsvc = 'AutoDelayed'; mpssvc = 'Automatic'; BFE = 'Automatic'; AppXSvc = 'Manual'; ClipSVC = 'Manual'; InstallService = 'Manual' } `
         -StorePresent $true -DriftIds @()
 
-    $modules = @($mBoot, $mDisk, $mAc, $mTraces)
+    $sampleNow = [datetime]::new(2026, 12, 15, 12, 0, 0, [DateTimeKind]::Utc)
+    $mGpu = Get-TwGpuDriverDiagnosis -Controllers @(
+        [pscustomobject]@{ Name = 'NVIDIA GeForce Sample GPU'; DriverVersion = '31.0.15.3623'; DriverDate = [datetime]::new(2024, 6, 1, 0, 0, 0, [DateTimeKind]::Utc) }
+    ) -Now $sampleNow
+
+    $modules = @($mBoot, $mDisk, $mAc, $mTraces, $mGpu)
     return [pscustomobject]@{
         CapturedUtc   = [datetime]::UtcNow.ToString('o')
         CapturedLocal = '14:30'

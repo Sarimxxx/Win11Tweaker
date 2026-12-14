@@ -1,2 +1,2 @@
 ﻿#requires -Version 5.1
-$script:TwVersion = '2.3.0'
+$script:TwVersion = '3.0.0'

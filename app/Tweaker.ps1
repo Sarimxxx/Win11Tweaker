@@ -8,7 +8,7 @@
     Overrides for this invocation: -Language <code> -TargetDrive X -Log <path>
 #>
 param(
-    [switch]$DriftCheck, [switch]$NotifyDrift, [switch]$WhatIf, [switch]$MeasureStartup, [switch]$VisibleStartup, [switch]$Status, [switch]$Json, [switch]$SelfTest, [switch]$ListPresets, [switch]$RestorePoint, [switch]$Backup, [switch]$Oosu,
+    [switch]$DriftCheck, [switch]$NotifyDrift, [switch]$ApplyPowerMode, [switch]$WhatIf, [switch]$MeasureStartup, [switch]$VisibleStartup, [switch]$Status, [switch]$Json, [switch]$SelfTest, [switch]$ListPresets, [switch]$RestorePoint, [switch]$Backup, [switch]$Oosu,
     [string]$Apply, [string]$Preset, [string]$Revert, [string]$Cleanup, [string]$Move, [string]$Log, [string]$Screenshot,
     [string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
 )
@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Continue'
 $AppDir = $PSScriptRoot
 if ($VisibleStartup) { $MeasureStartup = $true }
 $changes = [bool]($Apply -or $Preset -or $Revert -or $Cleanup -or $Move -or $Oosu -or $RestorePoint -or $Backup)
-$readOnly = [bool]($DriftCheck -or $NotifyDrift -or $WhatIf -or $Status -or $SelfTest -or $Json -or $MeasureStartup -or $ListPresets -or $Screenshot)
+$readOnly = [bool]($DriftCheck -or $NotifyDrift -or $ApplyPowerMode -or $WhatIf -or $Status -or $SelfTest -or $Json -or $MeasureStartup -or $ListPresets -or $Screenshot)
 $startGui = -not $args.Count -and -not $changes -and
     ((-not $readOnly) -or ($MeasureStartup -and $SelfTest -and -not $Screenshot -and -not $WhatIf -and -not $DriftCheck -and -not $NotifyDrift -and -not $Status -and -not $Json -and -not $ListPresets))
 
@@ -80,6 +80,15 @@ $ErrorActionPreference = 'Continue'
 # CLI and the non-timing SelfTest run synchronously. For GUI startup the first
 # refresh reads settings while the UI thread builds the WPF resource dictionary.
 if (-not $startGui) {
+    if ($ApplyPowerMode) {
+        try {
+            . (Join-Path $AppDir 'Core.ps1')
+            Initialize-TwSettings -DeferVolumes
+            . (Join-Path $AppDir 'Options.ps1')
+            $null = Invoke-TwApplyPowerMode
+            exit 0
+        } catch { exit 1 }
+    }
     try {
         . (Join-Path $AppDir 'Core.ps1')
         $script:IsAdmin = Test-TwAdmin

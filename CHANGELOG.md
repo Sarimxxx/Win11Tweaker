@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Stage 12 — Laptop (v3.0.0)
+
+- Add opt-in **Battery mode** in Settings (shown only on laptops where `DeviceType = Laptop`): choose Windows power plans for battery and AC from `powercfg /list` and switch them automatically via a non-elevated per-user Task Scheduler event trigger (`Microsoft-Windows-Kernel-Power`, Event ID 105) running only `powercfg /setactive <guid>`, with foreign-task protection and missing-event fallback.
+- Add **Graphics driver** diagnostics to **PC Check** (`Win32_VideoController`): flags drivers older than 12 months with click-only official HTTPS driver links for NVIDIA, AMD, and Intel (never downloads anything) and applies zero score penalty when the driver date is unknown.
+- Bump version to `3.0.0` and update documentation.
+
+### Stage 11 — New PC
+
+- Add opt-in **Programs** page powered by Microsoft `winget` (`wingetEnabled`, off by default) with a curated catalog of verified exact IDs (`config/apps.json`, no arbitrary ID input), shared draft/`ApplyBar` integration, single license confirmation dialog, background installation with progress, and App Installer Store link when `winget` is missing.
+- Add the 5-step **New laptop in 10 minutes** wizard (Before metrics → Mode → Programs → Cleanup → Summary), with every step skippable and a post-reboot prompt to capture After metrics.
+- Add **Emergency undo** (`Save undo script to Desktop` on Backup & Restore): generates `Win11Tweaker-Undo.ps1` from the latest `snapshot.json` containing only explicit allowlisted/Guard-checked `Set-ItemProperty`, `Remove-ItemProperty`, and `Set-Service` commands with admin check and confirmation prompt.
+- Add **Save image** on Results: exports a 1200×630 PNG Before → After result card via `RenderTargetBitmap` with no personal data.
+- Upgrade **Support** into a dedicated page explaining where donations go, masked/copyable methods from `config/donate.json`, optional `config/supporters.json` (hidden when absent; `config/supporters.example.json` in git), and a one-time subtle GitHub star prompt after the first successful apply.
+
+### Stage 10 — Audience
+
+- Split monolithic `app/Lang.ps1` into per-locale files under `app/lang/*.ps1` with lazy loading (`en` + active locale), unified `$script:TwLanguages` registry, and zero hardcoded language lists.
+- Add five new languages — `es`, `pt-BR`, `de`, `tr`, and `zh-CN` (8 languages total, 100% key and placeholder parity), locale auto-detection in `Get-TwDefaultLanguage`, CJK fallback font (`Microsoft YaHei UI`), machine-translation notice linking to `CONTRIBUTING.md`, and `tr-TR` Turkish-I culture safety.
+- Add live `system` / `dark` / `light` + Windows High Contrast themes (`DynamicResource`, WCAG ≥ 4.5:1 light palette), keyboard navigation (`Tab`, `Space`/`Enter`, `Ctrl+F`, `Esc`), `AutomationProperties.Name` across interactive controls, and responsive layout checks at 1000×680 and 150% scale.
+- Add the **Simple PC** (`simple`) preset for seniors and children with Basic ad/tip removal tweaks and the new `ui.textscale` (`TextScaleFactor = 125`) tweak, plus a dedicated First-Run Wizard card and updated `docs/Windows10.md`.
+
 ## v2.3.0 — 2026-12-15
 
 ### PC Check (read-only diagnostics and guided fixes)

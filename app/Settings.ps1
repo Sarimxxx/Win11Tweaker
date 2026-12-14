@@ -166,6 +166,9 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         wingetEnabled = $false
         starPromptDismissed = $false
         pendingAfterMetrics = $false
+        batteryModeEnabled = $false
+        batterySchemeGuid = ''
+        acSchemeGuid = ''
     }
     # Keep the manifest with the settings even when the next launch is elevated.
     $root = $script:TwRoot
@@ -218,6 +221,13 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             if ($saved.wingetEnabled -is [bool]) { $script:TwSettings.wingetEnabled = $saved.wingetEnabled }
             if ($saved.starPromptDismissed -is [bool]) { $script:TwSettings.starPromptDismissed = $saved.starPromptDismissed }
             if ($saved.pendingAfterMetrics -is [bool]) { $script:TwSettings.pendingAfterMetrics = $saved.pendingAfterMetrics }
+            if ($saved.batteryModeEnabled -is [bool]) { $script:TwSettings.batteryModeEnabled = $saved.batteryModeEnabled }
+            if ($saved.batterySchemeGuid -is [string] -and $saved.batterySchemeGuid -cmatch '\A[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\z') {
+                $script:TwSettings.batterySchemeGuid = $saved.batterySchemeGuid.ToLowerInvariant()
+            }
+            if ($saved.acSchemeGuid -is [string] -and $saved.acSchemeGuid -cmatch '\A[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\z') {
+                $script:TwSettings.acSchemeGuid = $saved.acSchemeGuid.ToLowerInvariant()
+            }
             if (($saved.retentionDays -is [int] -or $saved.retentionDays -is [long]) -and $saved.retentionDays -ge 0 -and $saved.retentionDays -le 3650) {
                 $script:TwSettings.retentionDays = [int]$saved.retentionDays
             }
