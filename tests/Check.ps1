@@ -32,7 +32,16 @@ foreach ($file in $files) {
 $script:TwSettings = [ordered]@{ language = 'en'; targetDrive = ''; logDir = 'logs' }
 Set-TwDataPaths $root
 Test-TwLanguage
-foreach ($language in 'en', 'ru') {
+foreach ($key in $script:TwStrings.en.Keys) {
+    $format = @([regex]::Matches($script:TwStrings.en[$key], '\{\d[^}]*\}') | ForEach-Object { $_.Value } | Sort-Object) -join ','
+    foreach ($locale in 'ru','kk') {
+        $value = $script:TwStrings[$locale][$key]
+        $slots = @([regex]::Matches($value, '\{\d[^}]*\}') | ForEach-Object { $_.Value } | Sort-Object) -join ','
+        if (-not $value.Trim() -or $format -cne $slots) { throw "Translation $locale $key" }
+    }
+}
+"PASS RU/EN/KK keys and placeholders ($($script:TwStrings.en.Count) each)"
+foreach ($language in 'en', 'kk', 'ru') {
     $script:TwSettings.language = $language
     . (Join-Path $app 'Catalog.ps1')
     . (Join-Path $app 'Presets.ps1')
@@ -189,7 +198,7 @@ $pair = Get-TwGpuInfo @($igpu, $dgpu)
 if (-not $pair.Hybrid -or $pair.Vendors.Count -ne 2 -or (Get-TwGpuInfo @($dgpu, $dgpu)).Hybrid) { throw 'Hybrid GPU' }
 'PASS system fields, session cache, editions and GPU classification'
 
-if ((Get-TwDefaultLanguage 'kk-KZ') -ne 'ru' -or (Get-TwDefaultLanguage 'ru-RU') -ne 'ru' -or
+if ((Get-TwDefaultLanguage 'kk-KZ') -ne 'kk' -or (Get-TwDefaultLanguage 'KK-latn-KZ') -ne 'kk' -or (Get-TwDefaultLanguage 'ru-RU') -ne 'ru' -or
     (Get-TwDefaultLanguage 'fr-FR') -ne 'en') { throw 'Language detection' }
 $volumes = @(@{ DeviceID = 'X:' }, @{ DeviceID = 'Y:' })
 if ((Get-TwTargetDrive $volumes '') -ne 'X:' -or (Get-TwTargetDrive $volumes 'y') -ne 'Y:' -or
@@ -503,6 +512,22 @@ if ($window.FontFamily.Source -notmatch '(?:^|,\s*)Segoe UI$' -or $xml.OuterXml 
 $window.Close()
 'PASS WPF window loaded without display'
 
+# Report paths only, never matched text. Scan both tracked working files and staged content.
+if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+    $digits = '[0-9]{16}|(^|[^0-9])[0-9]{4}([ -][0-9]{4}){3}([^0-9]|$)'
+    if (('1' * 16) -notmatch $digits -or ((('2' * 4) + ' ') * 4) -notmatch $digits) { throw 'Card detector' }
+    foreach ($cached in $false,$true) {
+        $gitArgs = @('-C',$root,'grep','-I','-l','-E')
+        if ($cached) { $gitArgs += '--cached' }
+        $found = @(& git @gitArgs $digits --)
+        if ($LASTEXITCODE -ne 1 -or $found.Count) { throw "Tracked payment number or scan failure in $($found -join ', ')" }
+    }
+    $private = @(& git -C $root ls-files -- 'config/donate.json')
+    if ($LASTEXITCODE -or $private.Count) { throw 'Do not commit config/donate.json with payment data' }
+    'PASS tracked files and Git index contain no payment numbers or donate.json'
+} else { 'SKIP tracked payment-data scan (no Git checkout)' }
+
+
 # Keep the status check in this process so no machine details reach the job log.
 $statusJson = & (Join-Path $app 'Tweaker.ps1') -Status -Json -Language en
 if ($LASTEXITCODE -ne 0) { throw 'Status failed' }
@@ -529,7 +554,7 @@ $expectedPresets = 'safe', 'universal', 'gaming', 'esports', 'responsive', 'priv
 foreach ($pidName in $expectedPresets) {
     $p = Get-TwPreset $pidName
     if (-not $p) { throw "Missing preset $pidName" }
-    foreach ($loc in 'ru', 'en') {
+    foreach ($loc in 'ru', 'kk', 'en') {
         $script:TwSettings.language = $loc
         if (-not (Get-TwText $p.Name) -or -not (Get-TwText $p.Desc)) { throw "Preset lang $loc $pidName" }
     }
@@ -627,7 +652,7 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
 $script:TwSettings.customTweaks = $savedCustom
 'PASS presets schema, Guard, security/Appx/ConfirmOnly exclusion, settings.json filter, -SkipPrompt safety, merge and conflicts'
 
-foreach ($loc in 'ru', 'en') {
+foreach ($loc in 'ru', 'kk', 'en') {
     $script:TwSettings.language = $loc
     $sLaptop = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'Laptop'; RamGB = 16; SystemDisk = 'SSD'; GpuVendors = @('Intel'); HybridGpu = $false; Gpu = 'Intel Iris Xe' }) -GamingApps @()
     if ($sLaptop.PresetId -ne 'laptop' -or -not $sLaptop.Reason -or $sLaptop.Warning) { throw "Suggest laptop $loc" }
@@ -640,7 +665,7 @@ foreach ($loc in 'ru', 'en') {
     $sUniv = Get-TwPresetSuggestion -SystemInfo ([pscustomobject]@{ DeviceType = 'PC'; RamGB = 16; SystemDisk = 'SSD'; GpuVendors = @('Intel'); HybridGpu = $false; Gpu = 'Intel UHD' }) -GamingApps @()
     if ($sUniv.PresetId -ne 'universal' -or -not $sUniv.Reason) { throw "Suggest universal $loc" }
 }
-'PASS preset auto-suggestion on laptop, laptop dGPU, 8 GB HDD, gaming PC and universal (ru, en)'
+'PASS preset auto-suggestion on laptop, laptop dGPU, 8 GB HDD, gaming PC and universal (ru, kk, en)'
 
 $settingsPath = Join-Path $root 'config\settings.json'
 $beforeExists = Test-Path -LiteralPath $settingsPath
@@ -655,12 +680,40 @@ if ($beforeExists -ne $afterExists -or $beforeHash -ne $afterHash) { throw 'List
 "PASS CLI -ListPresets read-only ($($presetList.Count) presets, settings untouched)"
 
 # Stage 4. The only writable paths in these tests are below a unique fixture in tests.
-foreach ($module in 'Changes','History','Metrics','Profiles','Options') { . (Join-Path $app ($module + '.ps1')) }
+foreach ($module in 'Changes','History','Metrics','Profiles','Options','Support') { . (Join-Path $app ($module + '.ps1')) }
 function Assert-TwRejected([scriptblock]$Action, [string]$Label) {
     $rejected = $false
     try { $null = & $Action } catch { $rejected = $true }
     if (-not $rejected) { throw "Accepted $Label" }
 }
+
+function Test-TwPreviewCoverage($Catalog) {
+    # Only inspect actual switch labels, including grouped { $_ -in ... } cases.
+    $switch = (Get-Command Get-TwExtraChanges).ScriptBlock.Ast.Find({
+        param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Item.Id'
+    }, $true)
+    $covered = @(foreach ($clause in $switch.Clauses) {
+        if (-not $clause.Item2.Statements.Count) { continue }
+        $clause.Item1.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] }, $true) |
+            ForEach-Object { $_.Value }
+    })
+    foreach ($t in $Catalog) {
+        if ($t.Apply -and -not ($t.Reg -or $t.Svc -or $t.Task -or $t.Appx -or $t.EnableOnly) -and
+            $t.Id -notin $covered) { throw "No preview for $($t.Id)" }
+    }
+}
+Test-TwPreviewCoverage $script:TwCatalog
+Assert-TwRejected { Test-TwPreviewCoverage @(@{ Id='fixture.unhandled'; Apply={ throw 'Must never run' } }) } 'missing preview'
+if ($launcher -notmatch 'Write-TwLog \$script:RefreshText' -or $launcher -notmatch '\$MeasureStartup -and -not \$VisibleStartup') {
+    throw 'Visible startup instrumentation'
+}
+foreach ($locale in 'ru','kk','en') {
+    $script:TwSettings.language = $locale
+    if ((Get-TwText 'game.mpo.why') -notmatch 'NVIDIA answer ID 5157' -or
+        (Format-TwPlanValue $script:D) -ne (Get-TwText 'plan.absent') -or
+        (Format-TwPlanValue $script:D -After) -ne (Get-TwText 'plan.del')) { throw 'Plan markers or MPO source' }
+}
+'PASS preview coverage including negative fixture, visible timings, localized markers and MPO reference'
 
 function Get-TwDataFingerprint {
     foreach ($folder in 'config','logs','backups','history') {
@@ -682,7 +735,7 @@ foreach ($action in @(@{Apply='Recommended'}, @{Apply='sec.fileext'}, @{Revert='
     if ($LASTEXITCODE -or ([string]$jsonPlan).Trim() -notmatch '^\[') { throw 'CLI dry run' }
     $rows = @($jsonPlan | ConvertFrom-Json | ForEach-Object { $_ })
     foreach ($row in $rows) {
-        if (-not $row.Path -or -not $row.Reboot -or $row.Id -notin $script:TwCatalog.Id -or $row.Before -ceq $row.After) { throw 'Incomplete plan' }
+        if ($row.Before -eq $script:D -or $row.After -eq $script:D -or -not $row.Path -or -not $row.Reboot -or $row.Id -notin $script:TwCatalog.Id -or $row.Before -ceq $row.After) { throw 'Incomplete plan' }
     }
 }
 if ($beforeDryRun -cne (@(Get-TwDataFingerprint) -join ';')) { throw 'Dry run wrote files' }
@@ -718,6 +771,23 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     if ($hits.Batch -or $hits.Write) { throw 'Stale plan side effects' }
     Assert-TwRejected { Invoke-TwConfirmedPlan @{ Kind='Snapshot' } $data } 'backup failure'
     if ($hits.Batch -ne 1 -or $hits.Write) { throw 'Snapshot protection' }
+}
+& {
+    $script:TwSettings.supportReminders=$true
+    $script:TwSettings.supportShownCount=0
+    $row = [pscustomobject]@{ Type='Reg'; Path='Fixture'; Before='0'; After='1' }
+    $item = @{ Id='fixture'; Name='Test' }
+    function Write-TwLog {}
+    function Send-TwProgress {}
+    function Update-TwApplied {}
+    function Get-TwOperations { [pscustomobject]@{ Rows=@($row); Tweaks=@($item); Enable=$true } }
+    function Invoke-TwTweak { $fixtureResult.Value }
+    $fixtureResult = @{ Value=$null }
+    foreach ($status in @($true,$false,$null)) {
+        $fixtureResult.Value=$status
+        $outcome = Invoke-TwConfirmedPlan @{Kind='Apply';Ids=@('fixture')} @($row)
+        if ((Test-TwSupportDue $outcome) -ne ($status -eq $true)) { throw 'Support after a failed or skipped operation' }
+    }
 }
 'PASS preview Reg/Svc/Task/Appx, zero setter calls, Guard, stale plan and snapshot batch gates'
 
@@ -757,6 +827,134 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         Write-TwJson (Join-Path $base 'config\settings.json') @{ language='en'; checkUpdates='true'; retentionDays=-1 }
         Initialize-TwSettings -DeferVolumes
         if ($script:TwSettings.checkUpdates -or $script:TwSettings.retentionDays) { throw 'Opt-in defaults' }
+        & {
+            $SelfTest = $false
+            $ui = @{ BtnSupport = @{ Visibility='Visible' } }
+            $calls = @{ Shown=0 }
+            function New-TwSupportWindow($Methods) {
+                if (-not $Methods.Count) { throw 'Dialog without methods' }
+                $dialog = [pscustomobject]@{}
+                $dialog | Add-Member ScriptMethod ShowDialog { $calls.Shown++ }
+                return $dialog
+            }
+            $result = @{ Success=$true; Applied=1; Request=@{ Kind='Apply' } }
+            $donatePath = Join-Path $base 'config\donate.json'
+            $example = [IO.File]::ReadAllText((Join-Path $root 'config\donate.example.json'))
+            foreach ($raw in $null, '', '[]', '{}', 'broken', $example) {
+                if ($null -ne $raw) { [IO.File]::WriteAllText($donatePath,$raw) }
+                $ui.BtnSupport.Visibility = 'Visible'
+                Show-TwSupportReminder $result
+                Show-TwSupport
+                if ($calls.Shown -or $script:TwSettings.supportShownCount -or $ui.BtnSupport.Visibility -ne 'Collapsed') {
+                    throw 'Missing, empty or invalid config displayed support'
+                }
+            }
+            $number = '4' + ('1' * 15)
+            $phone = '+7' + ('0' * 10)
+            $masked = Format-TwMaskedNumber $number
+            if ($masked -cne '•••• 1111' -or (Format-TwMaskedNumber $phone) -cne '•••• 0000' -or
+                (Test-TwCardNumber ('0' * 16)) -or (Test-TwCardNumber ('1' * 15))) { throw 'Mask or number length' }
+            foreach ($badUrl in 'http://example.org','file:///test','javascript:void(0)','https://','https://user@example.org',
+                'https://example.org\invalid','https://example.org bad','//example.org') {
+                if (Test-TwHttpsUrl $badUrl) { throw 'Invalid link' }
+            }
+            $target = 'https://example.org/support'
+            Write-TwJson $donatePath @(
+                @{ type='card'; bank='Test'; value=($number -replace '(.{4})(?=.)','$1 ') },
+                @{ type='phone'; bank='Test'; value=$phone },
+                @{ type='link'; title='Example'; url=$target },
+                @{ type='card'; bank='Test'; value=('1' * 16) },
+                @{ type='phone'; bank='Test'; value=('+1' + ('0' * 10)) },
+                @{ type='phone'; bank='Test'; value=($phone + '1') },
+                @{ type='phone'; bank='Test'; value=($phone.Substring(1)) },
+                @{ type='link'; title='Bad'; url='http://example.org' }
+            )
+            $methods = @(Get-TwDonationMethods)
+            if ($methods.Count -ne 3 -or $methods[0].Number -cne $number -or $methods[1].Number -cne $phone -or
+                $methods[2].Url -cne $target) { throw 'Donation method validation' }
+            foreach ($kind in 'Revert','RevertAll','Snapshot','Preview') {
+                Show-TwSupportReminder @{ Success=$true; Applied=1; Request=@{Kind=$kind} }
+            }
+            Show-TwSupportReminder @{ Success=$false; Applied=1; Request=@{Kind='Apply'} }
+            Show-TwSupportReminder @{ Success=$true; Applied=0; Request=@{Kind='Apply'} }
+            $SelfTest = $true
+            Show-TwSupportReminder $result
+            $SelfTest = $false
+            if ($calls.Shown) { throw 'Unexpected automatic support dialog' }
+            foreach ($kind in 'Apply','Preset','Recommended','Drift') {
+                if (-not (Test-TwSupportDue @{ Success=$true; Applied=1; Request=@{Kind=$kind} })) { throw "First reminder $kind" }
+            }
+            $script:TwSettings.language = 'kk'
+            Show-TwSupportReminder $result
+            Show-TwSupportReminder $result
+            Initialize-TwSettings -DeferVolumes
+            if ($script:TwSettings.language -ne 'kk' -or $calls.Shown -ne 1 -or $script:TwSettings.supportShownCount -ne 1) {
+                throw 'First application and saved language'
+            }
+            $first = [datetime]::ParseExact($script:TwSettings.supportLastUtc,'o',[Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::RoundtripKind)
+            if ((Test-TwSupportDue $result $first.AddDays(30).AddTicks(-1)) -or -not (Test-TwSupportDue $result $first.AddDays(30))) {
+                throw '30-day boundary'
+            }
+            Set-TwSupportReminders $false
+            Initialize-TwSettings -DeferVolumes
+            if ($script:TwSettings.supportReminders -or (Test-TwSupportDue $result $first.AddDays(90))) { throw 'Do not show again' }
+            Show-TwSupport
+            if ($calls.Shown -ne 2 -or $script:TwSettings.supportShownCount -ne 1) { throw 'Manual support affected quota' }
+            Set-TwSupportReminders $true
+            foreach ($i in 1..3) {
+                $script:TwSettings.supportLastUtc = [datetime]::UtcNow.AddDays(-31).ToString('o')
+                Show-TwSupportReminder $result
+            }
+            Initialize-TwSettings -DeferVolumes
+            if ($calls.Shown -ne 4 -or $script:TwSettings.supportShownCount -ne 3 -or (Test-TwSupportDue $result $first.AddDays(365))) {
+                throw 'Reminder cap'
+            }
+            if ([IO.File]::ReadAllText($script:TwSettingsFile).Contains($number)) { throw 'Persisted payment details' }
+            $script:TwSettings.language = 'en'
+        }
+        'PASS no donation config, Luhn, phone, HTTPS, masking, GUI success only, 30 days, max three, manual, opt-out and KK persistence'
+        & {
+            # Exercise the click events without calling the system browser or clipboard.
+            $win = [Windows.Window]::new()
+            $win.Resources = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
+            $ui = @{ PageTitle=@{}; PageHint=@{}; ContentHost=[Windows.Controls.StackPanel]::new() }
+            $script:Bc = [Windows.Media.BrushConverter]::new(); $script:Brushes = @{}
+            $guiAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null)
+            $helpers = 'Get-TwBrush','New-TwButton','New-TwRow','New-TwTextBlock','New-TwThickness','New-TwCard','Add-TwContent','Add-TwHeader'
+            foreach ($fn in $guiAst.FindAll({
+                param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $helpers
+            },$true)) { . ([scriptblock]::Create($fn.Extent.Text)) }
+            $events = @{ Opened=0; Copied='' }
+            function Start-TwFixtureBrowser($FilePath) { $events.Opened++; $events.Url=$FilePath }
+            function Copy-TwSupportNumber($Number) { $events.Copied = $Number }
+            Set-Alias -Name Start-Process -Value Start-TwFixtureBrowser -Scope Local
+            $config = Join-Path $base 'config\app.json'
+            Write-TwJson $config @{owner='example';repo='test'}
+            Show-TwAbout
+            $links = $ui.ContentHost.Children[0].Children
+            if ($events.Opened -or $links[0].Tag -ne 'https://github.com/example/test' -or
+                $links[1].Tag -ne 'https://github.com/example/test/issues') { throw 'About destination' }
+            $click = [Windows.Controls.Button]::ClickEvent
+            $links[1].RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            if ($events.Opened -ne 1 -or $events.Url -ne $links[1].Tag) { throw 'Explicit navigation' }
+            $dialog = New-TwSupportWindow @(Get-TwDonationMethods)
+            $body = $dialog.Content.Children[2].Content
+            $row = $body.Children[0].Child.Children[1]
+            if ($events.Copied -or $events.Opened -ne 1) { throw 'Support side effects' }
+            $row.Children[2].RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            if ($events.Copied -cne ('4' + ('1' * 15)) -or $row.Children[0].Text -cne '•••• 1111') { throw 'Masked copy' }
+            $body.Children[2].RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            if ($events.Opened -ne 2 -or $events.Url -ne 'https://example.org/support') { throw 'Donation link' }
+            $never = $dialog.Content.Children[1].Children[1]
+            $never.IsChecked = $true
+            $never.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+            Initialize-TwSettings -DeferVolumes
+            if ($script:TwSettings.supportReminders) { throw 'Do not show again checkbox' }
+            $script:TwSettings.language = 'en'
+            $dialog.Close(); $win.Close()
+        }
+        'PASS About links, explicit HTTPS click, masked copy and persisted checkbox (WPF with mocks)'
         $script:TwSettings.customTweaks = @('sec.fileext','perf.menudelay')
         $profilePath = Join-Path $base 'profile.w11t.json'
         Export-TwProfile $profilePath @('custom','privacy')
@@ -790,6 +988,37 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         $script:TwCatalog = $savedCatalog
         'PASS profile round trips, schema, duplicates, forbidden IDs, modes and modified catalog'
 
+        & {
+            [void][IO.Directory]::CreateDirectory($script:TwHistoryDir)
+            $previous = $script:TwBackupDir
+            $warn = [Collections.Generic.List[string]]::new()
+            function Write-TwLog($Message,$Level) { if ($Level -eq 'WARN') { $warn.Add($Message) } }
+            function New-TwRestorePoint { $true }
+            function Test-TwRegKey { $false }
+            function Get-TwRegValue { 0 }
+            function Get-TwTweakState { 'Off' }
+            function Get-TwAppxNames { 'fixture' }
+            function Get-TwFixturePower { 'fixture' }
+            Set-Alias -Name powercfg.exe -Value Get-TwFixturePower -Scope Local
+            try {
+                $script:TwBackupDir = Join-Path $base 'batch'
+                $one = @($script:TwCatalog | Where-Object { $_.Id -eq 'sec.fileext' })
+                foreach ($bad in 'garbage','{','{}','{"Ids":"sec.fileext"}','{"Ids":["sec.fileext",0]}','[{"Ids":["sec.fileext"]}]') {
+                    [IO.File]::WriteAllText($script:TwAppliedFile,$bad)
+                    $warn.Clear()
+                    if (@(Get-TwDrift @{ 'sec.fileext'='Off' }).Count -or
+                        $warn -notcontains ((Get-TwText 'drift.invalid') -f 'applied.json')) { throw 'Invalid drift list' }
+                    Protect-TwBatch $one
+                }
+                $snapshots = @(Get-ChildItem -LiteralPath $script:TwBackupDir -File -Filter snapshot.json -Recurse)
+                if ($snapshots.Count -ne 6) { throw 'Broken drift file blocked backups' }
+                foreach ($file in $snapshots) {
+                    if (([IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json).Applied.Count) { throw 'Corrupt IDs leaked' }
+                }
+            } finally { $script:TwBackupDir = $previous }
+        }
+        'PASS damaged applied.json warns, empty drift and six batch snapshots'
+        Write-TwJson $script:TwAppliedFile @{ Ids=@() }
         Update-TwApplied @('sec.fileext','perf.menudelay','game.mode') $true
         $map = @{ 'sec.fileext'='Partial'; 'perf.menudelay'='Off'; 'game.mode'='NA'; 'game.mpo'='Off' }
         $changed = @(Get-TwDrift $map)
@@ -810,28 +1039,46 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         if ($spec.Arguments -notmatch ' -DriftCheck -NotifyDrift$' -or $spec.Arguments -match '-Apply|-Preset|-Revert' -or
             $spec.Subscription -notmatch 'EventID=19' -or $spec.Subscription -notmatch 'WindowsUpdateClient') { throw 'Event task' }
         & {
-            $calls = @{ Added=0; Removed=0; Present=$false }
+            $calls = @{ Added=0; Updated=0; Removed=0; Task=$null }
             $fake = [pscustomobject]@{}
             $fake | Add-Member ScriptMethod Connect {}
             $fake | Add-Member ScriptMethod GetFolder { param($name) $this }
+            $fake | Add-Member ScriptMethod GetTasks { param($flags) $calls.Task }
             $fake | Add-Member ScriptMethod NewTask {
                 param($flags)
-                $items = [pscustomobject]@{}
-                $items | Add-Member ScriptMethod Create { param($kind) @{} }
+                $items = [pscustomobject]@{ Count=1; Action=@{} }
+                $items | Add-Member ScriptMethod Create { param($kind) $this.Action }
+                $items | Add-Member ScriptMethod Item { param($index) $this.Action }
                 @{ RegistrationInfo=@{}; Settings=@{}; Principal=@{}; Triggers=$items; Actions=$items }
             }
             $fake | Add-Member ScriptMethod RegisterTaskDefinition {
                 param($name,$definition,$flags,$sid,$pass,$logon)
-                if ($definition.Principal.RunLevel -ne 0 -or $flags -ne 2 -or $logon -ne 3 -or $pass) { throw 'Unexpected task permissions' }
-                $calls.Added++; $calls.Present=$true
+                if ($definition.Principal.RunLevel -ne 0 -or $logon -ne 3 -or $pass -or $name -ne $spec.Name -or
+                    $definition.RegistrationInfo.Source -cne 'Win11Tweaker.Drift') { throw 'Unexpected task permissions' }
+                if ($flags -eq 2 -and -not $calls.Task) { $calls.Added++ }
+                elseif ($flags -eq 4 -and $calls.Task) { $calls.Updated++ }
+                else { throw 'Unexpected registration flags' }
+                $calls.Task = @{ Name=$name; Definition=$definition; Enabled=$true }
             }
-            $fake | Add-Member ScriptMethod DeleteTask { param($name,$flags) $calls.Removed++; $calls.Present=$false }
+            $fake | Add-Member ScriptMethod DeleteTask { param($name,$flags) $calls.Removed++; $calls.Task=$null }
             function New-TwScheduler { $fake }
-            function Test-TwDriftTask { $calls.Present }
-            Set-TwDriftTask $true; Set-TwDriftTask $true; Set-TwDriftTask $false
-            if ($calls.Added -ne 1 -or $calls.Removed -ne 1) { throw 'Task opt-in toggle' }
+            Set-TwDriftTask $true; Set-TwDriftTask $true
+            $calls.Task.Definition.Actions.Action.Arguments = 'old-path'
+            if (-not (Test-TwDriftTask)) { throw 'Moved task ownership' }
+            Set-TwDriftTask $false
+            if ($calls.Added -ne 1 -or $calls.Removed -ne 1 -or (Test-TwDriftTask)) { throw 'Task opt-in toggle' }
+            Set-TwDriftTask $true
+            $calls.Task.Definition.Actions.Action.Path = 'old-path'
+            $calls.Task.Definition.Actions.Action.Arguments = 'old-path'
+            Set-TwDriftTask $true
+            $action = $calls.Task.Definition.Actions.Action
+            if ($calls.Updated -ne 1 -or $action.Path -ne $spec.Program -or $action.Arguments -ne $spec.Arguments) { throw 'Moved task action' }
+            $calls.Task.Definition.RegistrationInfo.Source = 'foreign'
+            Assert-TwRejected { Set-TwDriftTask $true } 'foreign update'
+            Assert-TwRejected { Set-TwDriftTask $false } 'foreign delete'
+            if ($calls.Removed -ne 1 -or $calls.Updated -ne 1) { throw 'Foreign task changed' }
         }
-        'PASS applied IDs, partial drift, NA, reinstalled Appx, event 19 and mock scheduler create/delete'
+        'PASS applied IDs, partial drift, NA, reinstalled Appx, event 19 and mock scheduler create/relocate/delete, foreign protected'
 
         & {
             function Get-TwFixtureEvent {
@@ -862,14 +1109,14 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
             function Get-TwFixtureEvent { throw 'Unavailable' }
             if ($null -ne (Get-TwBootMs) -or (Test-TwRecentUpdate)) { throw 'Unavailable event' }
             $measurement.BootMs = $null; $measurement.Processes = 3
-            foreach ($loc in 'ru','en') {
+            foreach ($loc in 'ru','kk','en') {
                 $script:TwSettings.language=$loc
                 $md = ConvertTo-TwMetricsMarkdown $saved[0] $measurement
                 if (@(Compare-TwMetrics $saved[0] $measurement).Count -ne 6 -or -not $md.Contains((Get-TwText 'metrics.share')) -or
                     -not $md.Contains((Get-TwText 'state.na')) -or $md.Contains($tmp) -or $md -notlike '*| 2 | 3 |*') { throw 'Metric export' }
             }
         }
-        'PASS metrics six fields, boot event, unavailable data, Temp, JSON history and RU/EN Markdown'
+        'PASS metrics six fields, boot event, unavailable data, Temp, JSON history and RU/KK/EN Markdown'
 
         & {
             $calls = @{ Count=0; Fail=$false }

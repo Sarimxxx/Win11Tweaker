@@ -12,7 +12,7 @@ FILES = [
     "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
     "app/Presets.ps1", "app/Repair.ps1", "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
     "app/Changes.ps1", "app/Metrics.ps1", "app/Profiles.ps1", "app/History.ps1", "app/Options.ps1",
-    "app/Refresh.ps1", "app/ToolsUI.ps1", "config/app.json", "docs/Myths.md",
+    "app/Support.ps1", "config/donate.example.json", "app/Refresh.ps1", "app/ToolsUI.ps1", "config/app.json", "docs/Myths.md",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
 ]
 parser = argparse.ArgumentParser()
@@ -98,19 +98,31 @@ print("PASS path, network, protected actions and O&O screens")
 
 lang = sources["app/Lang.ps1"]
 translations = {}
-for locale in ("ru", "en"):
+for locale in ("ru", "kk", "en"):
     block = re.search(r"^    " + locale + r" = @\{\n(.*?)^    \}", lang, re.M | re.S)
     check(block, "missing " + locale)
     items = re.findall(r"^        '([^']+)' = '(.+)'$", block[1], re.M)
     translations[locale] = dict(items)
     check(len(items) == len(translations[locale]), "duplicate translation " + locale)
-ru, en = translations["ru"], translations["en"]
+ru, en, kk = translations["ru"], translations["en"], translations["kk"]
 used = set(re.findall(r"Get-TwText '([^']+)'", application))
-check(ru.keys() == en.keys() and used <= ru.keys(), "translations " + str(used - ru.keys()))
+check(ru.keys() == en.keys() == kk.keys() and used <= ru.keys(), "translations " + str(used - ru.keys()))
 for key in ru:
-    check(sorted(re.findall(r"\{\d[^}]*\}", ru[key])) == sorted(re.findall(r"\{\d[^}]*\}", en[key])),
+    check(sorted(re.findall(r"\{\d[^}]*\}", ru[key])) == sorted(re.findall(r"\{\d[^}]*\}", en[key])) ==
+          sorted(re.findall(r"\{\d[^}]*\}", kk[key])),
           "placeholder mismatch " + key)
-print(f"PASS RU/EN ({len(ru)} keys per language, {len(used)} used)")
+# Lookup through metadata, table headers and menus is as necessary as direct Get-TwText calls.
+code = "\n".join(v for k, v in sources.items() if k.startswith("app/") and k != "app/Lang.ps1")
+indirect = set(re.findall(r"'([a-zA-Z0-9_.-]+)'", code)) & ru.keys()
+for prefix, suffixes in {
+    "metrics.": "BootMs Processes RamBytes RunningServices Startup TempBytes",
+    "plan.": "Explorer Logoff None Reboot",
+    "repair.group.": "network reports storage system",
+}.items():
+    check(f"Get-TwText ('{prefix}' +" in code, "missing dynamic lookup " + prefix)
+    indirect.update(prefix + item for item in suffixes.split())
+check(ru.keys() == used | indirect, "unreferenced or missing keys " + str(ru.keys() ^ (used | indirect)))
+print(f"PASS RU/EN/KK ({len(ru)} keys per language, {len(used)} direct, {len(indirect - used)} indirect)")
 
 xml = ElementTree.fromstring(data["app/UI.xaml"])
 attr = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"

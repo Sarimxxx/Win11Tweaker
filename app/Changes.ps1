@@ -165,11 +165,12 @@ function Invoke-TwConfirmedPlan($Request, [object[]]$Approved) {
     if ($Request.Batch -or $Request.Ids.Count -gt 1 -or $rows.Type -contains 'Appx' -or $Request.Kind -in 'Snapshot','Preset','Drift','Recommended','RevertAll') {
         Protect-TwBatch $script:TwCatalog
     }
-    $failed = 0
+    $failed = 0; $applied = 0
     foreach ($op in $operations) {
         if (-not $op.Tweaks.Count) { continue }
         $result = Invoke-TwTweakList $op.Tweaks $op.Enable
         $failed += $result.Failed
+        if ($op.Enable) { $applied += $result.Completed }
     }
     if (-not $failed -and $Request.Kind -eq 'Snapshot' -and $operations.Count -and $operations[0].Metadata) {
         $meta = $operations[0].Metadata
@@ -179,5 +180,5 @@ function Invoke-TwConfirmedPlan($Request, [object[]]$Approved) {
         [void][IO.Directory]::CreateDirectory($script:TwHistoryDir)
         Write-TwJson $script:TwAppliedFile @{ Ids = $tracked }
     }
-    [pscustomobject]@{ Success = ($failed -eq 0); Request = $Request }
+    [pscustomobject]@{ Success = ($failed -eq 0); Applied = $applied; Request = $Request }
 }

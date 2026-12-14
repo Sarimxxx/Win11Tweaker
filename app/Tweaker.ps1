@@ -1,25 +1,26 @@
 ﻿#requires -Version 5.1
 <#
     Win11 Tweaker. Without arguments opens WPF.
-    Read only: -SelfTest [-MeasureStartup], -Status [-Json] or -ListPresets [-Json].
+    Read only: -SelfTest [-MeasureStartup | -VisibleStartup], -Status [-Json] or -ListPresets [-Json].
     Preview only: -WhatIf [-Json] with -Apply, -Preset or -Revert.
     Changes: -RestorePoint -Backup -Apply Recommended -Preset gaming[,privacy] -Revert All
              -Cleanup id,id -Move id,id -Oosu
-    Overrides for this invocation: -Language ru|en -TargetDrive X -Log <path>
+    Overrides for this invocation: -Language ru|en|kk -TargetDrive X -Log <path>
 #>
 param(
-    [switch]$DriftCheck, [switch]$NotifyDrift, [switch]$WhatIf, [switch]$MeasureStartup, [switch]$Status, [switch]$Json, [switch]$SelfTest, [switch]$ListPresets, [switch]$RestorePoint, [switch]$Backup, [switch]$Oosu,
+    [switch]$DriftCheck, [switch]$NotifyDrift, [switch]$WhatIf, [switch]$MeasureStartup, [switch]$VisibleStartup, [switch]$Status, [switch]$Json, [switch]$SelfTest, [switch]$ListPresets, [switch]$RestorePoint, [switch]$Backup, [switch]$Oosu,
     [string]$Apply, [string]$Preset, [string]$Revert, [string]$Cleanup, [string]$Move, [string]$Log,
-    [ValidateSet('ru', 'en')][string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
+    [ValidateSet('ru', 'en', 'kk')][string]$Language, [ValidatePattern('^[a-zA-Z]:?$')][string]$TargetDrive
 )
 
 $script:StartupWatch = [Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference = 'Continue'
 $AppDir = $PSScriptRoot
+if ($VisibleStartup) { $MeasureStartup = $true }
 $changes = [bool]($Apply -or $Preset -or $Revert -or $Cleanup -or $Move -or $Oosu -or $RestorePoint -or $Backup)
 $readOnly = [bool]($DriftCheck -or $NotifyDrift -or $WhatIf -or $Status -or $SelfTest -or $Json -or $MeasureStartup -or $ListPresets)
 $startGui = -not $args.Count -and -not $changes -and
-    ((-not $readOnly) -or ($MeasureStartup -and $SelfTest -and -not $Status -and -not $Json -and -not $ListPresets))
+    ((-not $readOnly) -or ($MeasureStartup -and $SelfTest -and -not $WhatIf -and -not $DriftCheck -and -not $NotifyDrift -and -not $Status -and -not $Json -and -not $ListPresets))
 
 # Paint the actual main window before loading any catalogs, translations or discovery code.
 if ($startGui) {
@@ -34,12 +35,12 @@ if ($startGui) {
     # A minimal template paints the logo without initializing the entire control theme.
     $win.OverridesDefaultStyle = $true
     $shellTemplate = [Windows.Controls.ControlTemplate]::new([Windows.Window])
-    $shellTemplate.VisualTree = [Windows.FrameworkElementFactory]::new([Windows.Controls.Border])
-    $shellTemplate.VisualTree.SetValue([Windows.Controls.Border]::BackgroundProperty, $win.Background)
-    $shellTemplate.VisualTree.AppendChild([Windows.FrameworkElementFactory]::new([Windows.Controls.ContentPresenter]))
+    $shellTemplate.VisualTree = [Windows.FrameworkElementFactory]::new([Windows.Controls.ContentPresenter])
     $win.Template = $shellTemplate
-    $win.Content = $mark
-    if ($MeasureStartup) {
+    $splash = [Windows.Controls.Border]::new()
+    $splash.Background = $win.Background; $splash.Child = $mark
+    $win.Content = $splash
+    if ($MeasureStartup -and -not $VisibleStartup) {
         $win.IsEnabled = $false; $win.Opacity = 0; $win.ShowActivated = $false; $win.ShowInTaskbar = $false
     }
     # Return to this script scope after the first frame. Jobs and handlers must outlive that event.
@@ -51,28 +52,25 @@ if ($startGui) {
             $frame.Continue = $false
         }
     })
+    $shellMs = $script:StartupWatch.ElapsedMilliseconds
     $win.Show()
+    $showMs = $script:StartupWatch.ElapsedMilliseconds - $shellMs
     [Windows.Threading.Dispatcher]::PushFrame($frame)
     if ($script:WindowClosed) { return }
-}
-try { . (Join-Path $AppDir 'Core.ps1') } catch {
-    if ($startGui) { $win.Close() }
-    Write-Error ("Core.ps1: {0} [{1}]" -f $_.Exception.Message, $ExecutionContext.SessionState.LanguageMode)
-    exit 1
-}
-$script:IsAdmin = Test-TwAdmin
-try {
-    Initialize-TwSettings -DeferVolumes:($startGui -and -not $TargetDrive) -Writable:(-not $args.Count -and -not $readOnly -and (-not $changes -or $script:IsAdmin))
-    if ($Language) { $script:TwSettings.language = $Language.ToLowerInvariant() }
-    if ($startGui) { $win.Title = Get-TwText 'window.title' }
-    if ($args.Count) { throw ((Get-TwText 'cli.unknown') -f ($args -join ', ')) }
-    if ($TargetDrive) {
-        $selected = $TargetDrive.Substring(0, 1).ToUpperInvariant() + ':'
-        if ($selected -notin @($script:TwVolumes | ForEach-Object { $_.DeviceID })) { throw ((Get-TwText 'cli.drive') -f $selected) }
-        $script:TwSettings.targetDrive = $selected
+    if ($VisibleStartup -and (-not $win.IsVisible -or $win.Opacity -ne 1 -or $mark.ActualWidth -le 0)) {
+        $win.Close()
+        throw 'Visible startup frame missing'
     }
-    # The GUI consumes display data from the validated worker catalog.
-    if (-not $startGui) {
+}
+# CLI and the non-timing SelfTest run synchronously. For GUI startup the first
+# refresh reads settings while the UI thread builds the WPF resource dictionary.
+if (-not $startGui) {
+    try {
+        . (Join-Path $AppDir 'Core.ps1')
+        $script:IsAdmin = Test-TwAdmin
+        Initialize-TwSettings -Writable:(-not $args.Count -and -not $readOnly -and (-not $changes -or $script:IsAdmin))
+        Set-TwLaunchOptions $Language $TargetDrive
+        if ($args.Count) { throw ((Get-TwText 'cli.unknown') -f ($args -join ', ')) }
         . (Join-Path $AppDir 'Catalog.ps1')
         $issues = @(Test-TwCatalog $script:TwCatalog)
         if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
@@ -83,14 +81,10 @@ try {
         . (Join-Path $AppDir 'Cleanup.ps1')
         . (Join-Path $AppDir 'Mover.ps1')
         . (Join-Path $AppDir 'Repair.ps1')
+    } catch {
+        Write-Error ("{0} [{1}]" -f $_.Exception.Message, $_.ScriptStackTrace)
+        exit 1
     }
-} catch {
-    if ($startGui) { $win.Close() }
-    if (-not ($readOnly -or $changes -or $args.Count)) {
-        Add-Type -AssemblyName PresentationFramework
-        [void][Windows.MessageBox]::Show($_.Exception.Message, 'Win11 Tweaker', 'OK', 'Error')
-    } else { Write-Error ("{0} [{1}]" -f $_.Exception.Message, $_.ScriptStackTrace) }
-    exit 1
 }
 
 function Resolve-TwIds([string]$Spec, [object[]]$Items) {
@@ -203,6 +197,10 @@ if ($WhatIf) {
             $request = @{ Kind = $(if ($Apply -eq 'Recommended') { 'Recommended' } else { 'Apply' }); Ids = @(Resolve-TwIds $Apply $script:TwCatalog) }
         }
         $rows = @(Get-TwPlanRows @(Get-TwOperations $request))
+        foreach ($row in $rows) {
+            $row.Before = Format-TwPlanValue $row.Before
+            $row.After = Format-TwPlanValue $row.After -After
+        }
         if ($Json) { ConvertTo-Json -InputObject $rows -Depth 4 }
         elseif ($rows.Count) { $rows | Format-Table Id,Type,Path,Before,After,Reboot -AutoSize -Wrap | Out-String -Width 300 }
         else { Get-TwText 'plan.empty' }
@@ -218,7 +216,7 @@ if ($readOnly) {
     if ($ListPresets) { Show-TwPresetList }
     if ($Status) { Show-TwStatus }
     if (-not $SelfTest) { exit 0 }
-    # The timing test additionally runs the read-only status worker in an invisible, disabled window.
+    # Both timing modes run the read-only status worker and close after FullState.
     $script:IsAdmin = $false
     $ErrorActionPreference = 'Stop'
 }
@@ -303,9 +301,7 @@ if ($changes) {
 
 # ================================================================== GUI
 try {
-$script:GuiLog    = Join-Path $script:TwLogDir ('gui-' + (Get-Date -Format 'yyyy-MM-dd') + '.log')
 $script:Queue     = [Collections.Concurrent.ConcurrentQueue[string]]::new()
-if (-not $SelfTest) { Set-TwLog -File $script:GuiLog -Queue $script:Queue }
 $script:Job       = $null
 $script:State     = $null
 $script:Page      = 'presets'
@@ -422,10 +418,21 @@ if ($TwRefresh) {
     $inventoryReader = Start-TwStateReaders
 }
 . (Join-Path $TwAppDir 'Core.ps1')
-$script:TwSettings = [ordered]@{}
-foreach ($key in $TwSessionSettings.Keys) { $script:TwSettings[$key] = $TwSessionSettings[$key] }
-if ($TwRequest.Exe) { $script:TwSettings.powerThrottleExe = $TwRequest.Exe }
-Set-TwDataPaths $TwSessionRoot
+if ($TwStartup) {
+    $coreMs = $clock.ElapsedMilliseconds
+    Initialize-TwSettings -DeferVolumes:(-not $TwStartup.Drive) -Writable:$TwStartup.Writable
+    Set-TwLaunchOptions $TwStartup.Language $TwStartup.Drive
+    if ($TwStartup.Writable) { $TwLogPath = Join-Path $script:TwLogDir ('gui-' + (Get-Date -Format 'yyyy-MM-dd') + '.log') }
+    # Publish a separate settings dictionary. Catalog filtering changes the worker copy.
+    $copy = [ordered]@{}
+    foreach ($key in $script:TwSettings.Keys) { $copy[$key] = $script:TwSettings[$key] }
+    $TwStartup.Ready = @{ Settings=$copy; Root=$script:TwDataRoot; Log=$TwLogPath; Core=$coreMs; Init=$clock.ElapsedMilliseconds-$coreMs }
+} else {
+    $script:TwSettings = [ordered]@{}
+    foreach ($key in $TwSessionSettings.Keys) { $script:TwSettings[$key] = $TwSessionSettings[$key] }
+    if ($TwRequest.Exe) { $script:TwSettings.powerThrottleExe = $TwRequest.Exe }
+    Set-TwDataPaths $TwSessionRoot
+}
 . (Join-Path $TwAppDir 'Catalog.ps1')
 Sync-TwCustomTweaks $script:TwCatalog
 . (Join-Path $TwAppDir 'Presets.ps1')
@@ -530,13 +537,15 @@ function Update-TwMoveNavigation {
     }
 }
 
-function Update-TwState {
-    Start-TwJob (Get-TwText 'tools.loading') $script:StatusCode @{ TwRefresh = $true } {
+function Update-TwState($Startup = $null) {
+    $title = if (-not $Startup) { Get-TwText 'tools.loading' }
+    Start-TwJob $title $script:StatusCode @{ TwRefresh = $true; TwStartup = $Startup } {
         param($r)
         if (-not $r -or -not $r.Sys) {
             if ($MeasureStartup) { $win.Close() }
             return
         }
+        $pageWatch = [Diagnostics.Stopwatch]::StartNew()
         $script:TwCatalog = $r.Catalog
         Sync-TwCustomTweaks $script:TwCatalog
         $script:TwCategories = $r.Categories
@@ -556,8 +565,27 @@ function Update-TwState {
         Update-TwDriftBanner
         Set-TwBusy $false
         Show-TwPage $script:Page
-        if ($script:StartupWatch.IsRunning) {
+        $initial = $script:StartupWatch.IsRunning
+        if ($initial) {
             $script:StartupWatch.Stop()
+            $script:State.Timings['Shell'] = $shellMs
+            $script:State.Timings['Show'] = $showMs
+            $script:State.Timings['WorkerStart'] = $script:WorkerMs
+            $script:State.Timings['Layout'] = $script:LayoutMs - $script:WorkerMs
+            $script:State.Timings['Core'] = $ready.Core
+            $script:State.Timings['Settings'] = $ready.Init
+            $script:State.Timings['Job'] = $script:JobMs - $script:WorkerMs
+            $script:State.Timings['Modules'] = $script:ModulesMs - $script:ControlsMs
+            $script:State.Timings['Theme'] = $script:ThemeMs - $script:JobMs
+            $script:State.Timings['Controls'] = $script:ControlsMs - $script:ThemeMs
+            $script:State.Timings['Nav'] = $script:NavMs - $script:ModulesMs
+            $script:State.Timings['Arrange'] = $script:LayoutMs - $script:NavMs
+        }
+        $script:State.Timings['Page'] = $pageWatch.ElapsedMilliseconds
+        $blocks = foreach ($pair in $script:State.Timings.GetEnumerator()) { "$($pair.Key)=$($pair.Value)" }
+        $script:RefreshText = (Get-TwText 'tools.refreshMs') -f ($blocks -join ' ')
+        if (-not $SelfTest) { Write-TwLog $script:RefreshText }
+        if ($initial) {
             Write-TwLog ((Get-TwText 'tools.stateTime') -f $script:StartupWatch.ElapsedMilliseconds)
             if ($MeasureStartup) { $win.Close(); return }
         }
@@ -1306,7 +1334,7 @@ function New-TwWizardWindow {
             $st.BtnBack.Visibility = 'Collapsed'
             $st.BtnNext.Visibility = 'Visible'
             $st.BtnApply.Visibility = 'Collapsed'
-            foreach ($pair in @(@('ru', 'wizard.langRu'), @('en', 'wizard.langEn'))) {
+            foreach ($pair in $script:LanguageOptions) {
                 $langCode = $pair[0]
                 $isCur = ($script:TwSettings.language -eq $langCode)
                 $c = New-TwCard $(if ($isCur) { '#162238' } else { '#161A21' })
@@ -1870,7 +1898,7 @@ function Show-TwPage([string]$Key) {
         switch ($Key) {
             'presets' { Show-TwPresets } 'overview' { Show-TwOverview } 'startup' { Show-TwStartup }
             'repair' { Show-TwRepair } 'cleanup' { Show-TwCleanup } 'move' { Show-TwMove }
-            'results' { Show-TwResults } 'settings' { Show-TwSettings }
+            'results' { Show-TwResults } 'settings' { Show-TwSettings } 'about' { Show-TwAbout }
             'oosu' { Show-TwOosu } 'backup' { Show-TwBackup } 'search' { Show-TwSearch } default { Show-TwCategory $Key }
         }
     } catch {
@@ -1882,7 +1910,9 @@ function Show-TwPage([string]$Key) {
 
 # ------------------------------------------------------------ навигация
 function Set-TwInterfaceLanguage {
-    $ui.LanguageButton.Content = if ($script:TwSettings.language -eq 'ru') { 'EN' } else { 'RU' }
+    $ui.BtnSupport.Content = Get-TwText 'support.nav'
+    $ui.BtnSupport.Visibility = if ($script:DonationMethods.Count) { 'Visible' } else { 'Collapsed' }
+    $ui.LanguageButton.Content = (Get-TwText 'tools.locale') -f $script:TwSettings.language.ToUpperInvariant()
     $ui.LanguageButton.ToolTip = Get-TwText 'tools.lang'
     $ui.SearchHint.Text = Get-TwText 'tools.search'
     $ui.BtnRefresh.Content = Get-TwText 'tools.refresh'
@@ -1923,7 +1953,8 @@ function Set-TwInterfaceLanguage {
             @('oosu', [char]0xE8D7, (Get-TwText 'nav.oosu')),
             @('backup', [char]0xE777, (Get-TwText 'nav.backup')),
             @('results', [char]0xE9D2, (Get-TwText 'nav.results')),
-            @('settings', [char]0xE713, (Get-TwText 'nav.settings'))
+            @('settings', [char]0xE713, (Get-TwText 'nav.settings')),
+            @('about', [char]0xE946, (Get-TwText 'nav.about'))
         ))
     )
     $firstGroup = $true
@@ -1952,37 +1983,67 @@ function Set-TwInterfaceLanguage {
     Set-TwBusy $false
 }
 
-if ($startGui) {
-    Write-TwLog ((Get-TwText 'tools.renderTime') -f $script:RenderedMs)
-    Update-TwState
-    . (Join-Path $AppDir 'Presets.ps1')
-    . (Join-Path $AppDir 'Cleanup.ps1')
-    . (Join-Path $AppDir 'Mover.ps1')
-    . (Join-Path $AppDir 'Repair.ps1')
-} else {
-    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-    $win = [Windows.Window]::new()
-}
-foreach ($c in $script:TwCleanup) { $script:CleanSel[$c.Id] = [bool]$c.Rec }
-. (Join-Path $AppDir 'ToolsUI.ps1')
-. (Join-Path $AppDir 'Options.ps1')
-$xaml = Get-Content -LiteralPath (Join-Path $AppDir 'UI.xaml') -Raw -Encoding UTF8
-$win.Resources = [Windows.Markup.XamlReader]::Parse($xaml)
-$win.Style = $win.FindResource('MainWindow')
 function Initialize-TwLayout {
     $script:Workspace = $win.FindResource('Workspace').LoadContent()
+    if ($startGui) { $script:Workspace.Background = $win.Background }
     $script:Bc = [Windows.Media.BrushConverter]::new()
     $script:Brushes = @{}
     $script:ui = @{}
-    foreach ($n in 'LanguageButton', 'DiskLabel', 'LogTitle', 'SubTitle', 'DiskText', 'DiskBar', 'NavList', 'PageTitle', 'PageHint', 'SearchHint', 'SearchBox', 'BtnRefresh',
+    foreach ($n in 'LanguageButton', 'BtnSupport', 'DiskLabel', 'LogTitle', 'SubTitle', 'DiskText', 'DiskBar', 'NavList', 'PageTitle', 'PageHint', 'SearchHint', 'SearchBox', 'BtnRefresh',
                    'BtnRevertAll', 'BtnApplyRec', 'DriftBanner', 'DriftText', 'DriftRestore', 'Banner', 'BannerText', 'ContentScroll', 'ContentHost', 'StatusText', 'Progress', 'BtnCancelJob', 'LogBox') {
         $ui[$n] = $script:Workspace.FindName($n)
         if (-not $ui[$n]) { throw "XAML: $n" }
     }
 }
 
+if ($startGui) {
+    $startup = [hashtable]::Synchronized(@{ Language=$Language; Drive=$TargetDrive; Writable=(-not $readOnly) })
+    $script:WorkerMs = $script:StartupWatch.ElapsedMilliseconds
+    Update-TwState $startup
+    $script:JobMs = $script:StartupWatch.ElapsedMilliseconds
+} else {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+    $win = [Windows.Window]::new()
+}
+$xaml = [IO.File]::ReadAllText("$AppDir\UI.xaml")
+$win.Resources = [Windows.Markup.XamlReader]::Parse($xaml)
+$win.Style = $win.FindResource('MainWindow')
+$script:ThemeMs = $script:StartupWatch.ElapsedMilliseconds
+Initialize-TwLayout
+$script:ControlsMs = $script:StartupWatch.ElapsedMilliseconds
+if ($startGui) {
+    . "$AppDir\Core.ps1"
+    while (-not $startup.Ready -and -not $script:Job.Handle.IsCompleted) {
+        if ($script:StartupWatch.Elapsed.TotalSeconds -gt 60) { throw (Get-TwText 'tools.startError') }
+        [void]$script:Job.Handle.AsyncWaitHandle.WaitOne(20)
+    }
+    $ready = $startup.Ready
+    if (-not $ready) {
+        $null = $script:Job.PS.EndInvoke($script:Job.Handle)
+        throw ($script:Job.PS.Streams.Error -join ', ')
+    }
+    $script:TwSettings = $ready.Settings
+    Set-TwDataPaths $ready.Root
+    $script:IsAdmin = -not $SelfTest -and (Test-TwAdmin)
+    $script:GuiLog = $ready.Log
+    if (-not $SelfTest) { Set-TwLog -File $script:GuiLog -Queue $script:Queue }
+    $script:Job.Title = Get-TwText 'tools.loading'
+    $win.Title = Get-TwText 'window.title'
+    Write-TwLog ((Get-TwText 'tools.renderTime') -f $script:RenderedMs)
+    . "$AppDir\Presets.ps1"
+    . "$AppDir\Cleanup.ps1"
+    . "$AppDir\Mover.ps1"
+    . "$AppDir\Repair.ps1"
+}
+foreach ($c in $script:TwCleanup) { $script:CleanSel[$c.Id] = [bool]$c.Rec }
+. "$AppDir\ToolsUI.ps1"
+. "$AppDir\Support.ps1"
+$script:LanguageOptions = @(@('ru','wizard.langRu'), @('en','wizard.langEn'), @('kk','wizard.langKk'))
+$script:DonationMethods = @(Get-TwDonationMethods)
+. "$AppDir\Options.ps1"
+$script:ModulesMs = $script:StartupWatch.ElapsedMilliseconds
+
 if ($SelfTest -and -not $MeasureStartup) {
-    Initialize-TwLayout
     $win.Content = $script:Workspace
     Test-TwLanguage
     if (-not (Test-TwOosuProfile)) { throw (Get-TwText 'oosu.invalid') }
@@ -1991,7 +2052,7 @@ if ($SelfTest -and -not $MeasureStartup) {
     $script:State = @{ Tweaks = @{}; Moves = @{}; Guard = @(); Startup = @(); FreeSystem = 0; SizeSystem = 0; GamingApps = @(); Suggestion = $null
         Sys = @{ Os = 'Win10'; Build = 19045; UBR = 0; Edition = 'Pro'; DisplayVersion = '22H2'; Architecture = 'x64'
                  Language = 'en-US'; DeviceType = 'Laptop'; SystemDisk = 'SSD'; RamGB = 16; HybridGpu = $true; GpuVendors = @('Intel', 'NVIDIA') } }
-    foreach ($locale in 'ru', 'en') {
+    foreach ($locale in 'ru', 'en', 'kk') {
         $script:TwSettings.language = $locale
         . (Join-Path $AppDir 'Catalog.ps1')
         Sync-TwCustomTweaks $script:TwCatalog
@@ -2005,9 +2066,12 @@ if ($SelfTest -and -not $MeasureStartup) {
         foreach ($m in $script:TwMoves) { $script:State.Moves[$m.Id] = 'Absent' }
         $script:State.Suggestion = Get-TwPresetSuggestion -SystemInfo $script:State.Sys -GamingApps @()
         Set-TwInterfaceLanguage
+        if (($ui.BtnSupport.Visibility -eq 'Visible') -ne ($script:DonationMethods.Count -gt 0)) { throw 'Support button visibility' }
+        # Measure the most crowded layout even when the distribution has no donation config.
+        $ui.BtnSupport.Visibility = 'Visible'
         $navHeaders = @($ui.NavList.Items | Where-Object { -not $_.Tag })
         $navPages = @($ui.NavList.Items | Where-Object { $_.Tag })
-        if ('results' -notin $navPages.Tag -or 'settings' -notin $navPages.Tag -or $navHeaders.Count -ne 3 -or $navPages[0].Tag -ne 'presets' -or ($navPages.Tag -notcontains 'repair')) {
+        if ('about' -notin $navPages.Tag -or 'results' -notin $navPages.Tag -or 'settings' -notin $navPages.Tag -or $navHeaders.Count -ne 3 -or $navPages[0].Tag -ne 'presets' -or ($navPages.Tag -notcontains 'repair')) {
             throw 'XAML: nav groups or presets/repair missing'
         }
         $win.Width = 1240; $win.Height = 800
@@ -2025,6 +2089,11 @@ if ($SelfTest -and -not $MeasureStartup) {
         }
         foreach ($item in $navPages) {
             Show-TwPage $item.Tag
+            if ($item.Tag -eq 'about') {
+                $buttons = $ui.ContentHost.Children[0].Children
+                if (-not $ui.PageHint.Text.Contains($script:TwVersion) -or -not $ui.PageHint.Text.Contains('MIT') -or
+                    $buttons.Count -ne 2 -or $buttons[0].IsEnabled -ne [bool](Get-TwReleaseRepo)) { throw 'About page' }
+            }
             if ($item.Tag -eq 'overview') {
                 $lines = $ui.ContentHost.Children[2].Child.Children.Text -join ' '
                 if (-not $lines.Contains((Get-TwText 'overview.win10')) -or $lines -notmatch '19045') { throw 'XAML: OS' }
@@ -2047,9 +2116,23 @@ if ($SelfTest -and -not $MeasureStartup) {
         $review = New-TwPreviewWindow @([pscustomobject]@{ Id='sec.fileext'; Type='Reg'; Path='HideFileExt'; Before='1'; After='0'; Reboot='Explorer' }) $true $true
         if ($review.Content.Children[2].Columns.Count -ne 6 -or $review.Content.Children[1].Children[1].IsEnabled) { throw 'Preview window' }
         $review.Close()
+        if ($null -ne (New-TwSupportWindow @())) { throw 'Empty support window' }
+        $fixtureNumber = '+7' + ('0' * 10)
+        $supportTest = New-TwSupportWindow @(@{ Type='phone'; Title=(Get-TwText 'support.phone'); Number=$fixtureNumber })
+        $row = $supportTest.Content.Children[2].Content.Children[0].Child.Children[1]
+        foreach ($expected in @('•••• 0000', $fixtureNumber, '•••• 0000')) {
+            if ($row.Children[0].Text -cne $expected) { throw 'Support disclosure' }
+            $row.Children[1].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+        }
+        $supportTest.Close()
+        $linkTest = New-TwLinkButton (Get-TwText 'about.repo') 'https://example.org'
+        if (-not $linkTest.IsEnabled -or $linkTest.Tag -ne 'https://example.org') { throw 'Support URL' }
+        $invalidLink = New-TwLinkButton (Get-TwText 'about.repo') 'http://example.org'
+        if ($invalidLink.IsEnabled -or $invalidLink.Tag) { throw 'Unsafe support URL' }
         $wizTest = New-TwWizardWindow
         foreach ($step in 1, 2, 3) {
             & $wizTest.RenderStep $wizTest.Window $step
+            if ($step -eq 1 -and $wizTest.Window.Tag.BodyHost.Children.Count -ne 3) { throw 'Wizard languages' }
             if ($step -eq 2 -and $wizTest.Window.Tag.BodyHost.Children[0].Child -isnot [Windows.Controls.TextBlock]) {
                 throw 'XAML: duplicate auto-suggest line in Wizard step 2'
             }
@@ -2071,7 +2154,7 @@ if ($SelfTest -and -not $MeasureStartup) {
     if ($entry.IsEnabled -or -not $entry.ToolTip) { throw 'XAML: missing target drive' }
     $win.Close()
     (Get-TwText 'cli.summary') -f $script:TwCatalog.Count, @($script:TwCatalog | Where-Object { $_.Rec }).Count, $script:TwCleanup.Count, $script:TwMoves.Count
-    "WPF: $($ui.NavList.Items.Count) + 1 (ru, en)"
+    "WPF: $($ui.NavList.Items.Count) + 1 (ru, en, kk)"
     'SelfTest: OK'
     exit 0
 }
@@ -2086,23 +2169,40 @@ function Invoke-TwRecommendedPrompt([string]$Category) {
     Start-TwPreview @{ Kind = 'Recommended'; Ids = @($rec.Id); Batch = $true }
 }
 
+function Set-TwLanguage([ValidateSet('ru','en','kk')][string]$Code) {
+    $old = $script:TwSettings.language
+    if ($old -eq $Code) { return }
+    $script:TwSettings.language = $Code
+    try { Save-TwSettings } catch {
+        $script:TwSettings.language = $old
+        [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message))
+        return
+    }
+    # Reload the display objects in script scope. The next worker receives the same settings.
+    . (Join-Path $AppDir 'Cleanup.ps1')
+    . (Join-Path $AppDir 'Mover.ps1')
+    . (Join-Path $AppDir 'Repair.ps1')
+    $script:State = $null
+    Set-TwInterfaceLanguage
+    Show-TwPage $script:Page
+    Update-TwState
+}
+
 function Connect-TwControls {
+    $ui.BtnSupport.Add_Click({ Show-TwSupport })
     $ui.LanguageButton.Add_Click({
-        $old = $script:TwSettings.language
-        $script:TwSettings.language = if ($old -eq 'ru') { 'en' } else { 'ru' }
-        try { Save-TwSettings } catch {
-            $script:TwSettings.language = $old
-            [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message))
-            return
+        $menu = [Windows.Controls.ContextMenu]::new()
+        $menu.PlacementTarget = $ui.LanguageButton
+        $menu.Placement = 'Bottom'
+        foreach ($pair in $script:LanguageOptions) {
+            $option = [Windows.Controls.MenuItem]::new()
+            $option.Header = Get-TwText $pair[1]
+            $option.Tag = $pair[0]
+            $option.IsChecked = $pair[0] -eq $script:TwSettings.language
+            $option.Add_Click({ param($sender,$e) Set-TwLanguage $sender.Tag })
+            [void]$menu.Items.Add($option)
         }
-        # Reload the display objects in script scope. The next worker receives the same settings.
-        . (Join-Path $AppDir 'Cleanup.ps1')
-        . (Join-Path $AppDir 'Mover.ps1')
-        . (Join-Path $AppDir 'Repair.ps1')
-        $script:State = $null
-        Set-TwInterfaceLanguage
-        Show-TwPage $script:Page
-        Update-TwState
+        $menu.IsOpen = $true
     })
     $ui.NavList.Add_SelectionChanged({
         $sel = $ui.NavList.SelectedItem
@@ -2172,12 +2272,12 @@ $win.Dispatcher.Add_UnhandledException({ param($s, $e) Write-TwLog "UI: $($e.Exc
 $win.Add_Closing({ param($s, $e)
     if ($script:Job) { $e.Cancel = $true; [void](Show-TwMessage (Get-TwText 'tools.closing')) }
 })
-Initialize-TwLayout
 if (-not $script:IsAdmin) { $ui.Banner.Visibility = 'Visible' }
 Set-TwInterfaceLanguage
 Connect-TwControls
 $ui.PageTitle.Text = Get-TwText 'nav.presets'
 $ui.PageHint.Text = Get-TwText 'tools.loading'
+$script:NavMs = $script:StartupWatch.ElapsedMilliseconds
 $win.Content = $script:Workspace
 Write-TwLog ((Get-TwText 'tools.start') -f $(if ($script:IsAdmin) { Get-TwText 'tools.admin' } else { Get-TwText 'tools.viewer' }))
 Set-TwBusy $true (Get-TwText 'tools.loading')
@@ -2197,7 +2297,7 @@ if ($MeasureStartup) {
     if (-not $script:State -or $script:StartupWatch.IsRunning -or $script:State.Tweaks.Count -ne $script:TwCatalog.Count) { throw 'Startup test failed' }
     "ContentRendered $script:RenderedMs ms"
     "Layout $script:LayoutMs ms"
-    'Refresh (ms) ' + (($script:State.Timings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+    $script:RefreshText
     "FullState $($script:StartupWatch.ElapsedMilliseconds) ms ($($script:State.Tweaks.Count) tweaks, $($script:State.Guard.Count) guard)"
     exit 0
 }
@@ -2209,6 +2309,7 @@ catch {
         $script:Job = $null
     }
     if ($win -and -not $script:WindowClosed) { $win.Close() }
+    if (-not $script:TwStrings) { Write-Error $_ -ErrorAction Continue; exit 1 }
     if ($SelfTest) {
         Write-Error ("{0} · {1} [{2}]" -f (Get-TwText 'cli.error'), $_.Exception.Message, $_.ScriptStackTrace) -ErrorAction Continue
         exit 1

@@ -4,15 +4,15 @@
 # =====================================================================
 Set-StrictMode -Off
 
-$script:TwRoot     = Split-Path -Parent $PSScriptRoot
+$script:TwRoot     = [IO.Path]::GetDirectoryName($PSScriptRoot)
 $script:TwLogFile  = $null
 $script:TwLogQueue = $null
 $script:TwCache    = @{}
 $script:D          = '<del>'
-. (Join-Path $PSScriptRoot 'Lang.ps1')
-. (Join-Path $PSScriptRoot 'Settings.ps1')
-. (Join-Path $PSScriptRoot 'System.ps1')
-$script:TwOosuConfig = Join-Path $script:TwRoot 'config\ooshutup10-claude.cfg'
+. "$PSScriptRoot\Lang.ps1"
+. "$PSScriptRoot\Settings.ps1"
+. "$PSScriptRoot\System.ps1"
+$script:TwOosuConfig = "$script:TwRoot\config\ooshutup10-claude.cfg"
 $script:TwOosuSite = 'https://www.oo-software.com/shutup10'
 
 # ---------------------------------------------------------------- лог
@@ -29,7 +29,7 @@ function Set-TwLog {
 function Write-TwLog {
     param([Parameter(Position = 0)][string]$Message,
           [Parameter(Position = 1)][ValidateSet('INFO', 'OK', 'WARN', 'ERR', 'STEP')][string]$Level = 'INFO')
-    $line = '{0} [{1}] {2}' -f (Get-Date -Format 'HH:mm:ss'), $Level, $Message
+    $line = '{0} [{1}] {2}' -f ([datetime]::Now.ToString('HH:mm:ss')), $Level, $Message
     if ($script:TwLogFile) { try { Add-Content -LiteralPath $script:TwLogFile -Value $line -Encoding UTF8 -ErrorAction Stop } catch {} }
     if ($script:TwLogQueue) { $script:TwLogQueue.Enqueue($line) }
     else {
@@ -418,14 +418,32 @@ function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
     if ($reboot) { Write-TwLog (Get-TwText 'reboot.required') 'WARN' }
     elseif ($logoff) { Write-TwLog (Get-TwText 'logoff.required') 'WARN' }
     Write-TwLog ((Get-TwText 'action.result') -f $Tweaks.Count, $fail) $(if ($fail) { 'WARN' } else { 'OK' })
-    return [pscustomobject]@{ Count = $Tweaks.Count; Failed = $fail; Reboot = $reboot }
+    return [pscustomobject]@{ Count = $Tweaks.Count; Completed = $completed.Count; Failed = $fail; Reboot = $reboot }
+}
+
+function Format-TwPlanValue([string]$Value, [switch]$After) {
+    if ($Value -ceq $script:D) {
+        if ($After) { return Get-TwText 'plan.del' }
+        return Get-TwText 'plan.absent'
+    }
+    if ($Value -eq '') { return Get-TwText 'plan.blank' }
+    return $Value
 }
 
 function Get-TwAppliedIds {
     if (-not [IO.File]::Exists($script:TwAppliedFile)) { return }
-    $data = [IO.File]::ReadAllText($script:TwAppliedFile) | ConvertFrom-Json -ErrorAction Stop
-    foreach ($id in $data.Ids) {
-        if ($id -is [string] -and $id -match '^[a-z0-9._-]+$') { $id }
+    try {
+        $raw = [IO.File]::ReadAllText($script:TwAppliedFile)
+        if ($raw -notmatch '^\s*\{') { throw 'JSON' }
+        $data = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($data.Ids -isnot [array]) { throw 'Ids' }
+        # Validate the whole list before emitting anything to the pipeline.
+        foreach ($id in $data.Ids) {
+            if ($id -isnot [string] -or $id -notmatch '\A[a-z0-9._-]+\z') { throw 'Id' }
+        }
+        return $data.Ids
+    } catch {
+        Write-TwLog ((Get-TwText 'drift.invalid') -f 'applied.json') 'WARN'
     }
 }
 

@@ -8,7 +8,7 @@ function Get-TwTargetVolumes {
 }
 
 function Get-TwDefaultLanguage([string]$Culture) {
-    if ($Culture -match '^(ru|kk)(-|$)') { return 'ru' }
+    if ($Culture -match '^(ru|kk)(-|$)') { return $Matches[1].ToLowerInvariant() }
     return 'en'
 }
 
@@ -22,15 +22,24 @@ function Get-TwTargetDrive($Volumes, [string]$Preferred) {
     return ''
 }
 
+function Set-TwLaunchOptions([string]$Language, [string]$TargetDrive) {
+    if ($Language) { $script:TwSettings.language = $Language.ToLowerInvariant() }
+    if ($TargetDrive) {
+        $selected = $TargetDrive.Substring(0, 1).ToUpperInvariant() + ':'
+        if ($selected -notin @($script:TwVolumes | ForEach-Object { $_.DeviceID })) { throw ((Get-TwText 'cli.drive') -f $selected) }
+        $script:TwSettings.targetDrive = $selected
+    }
+}
+
 function Set-TwDataPaths([string]$Root) {
     $script:TwDataRoot = $Root
-    $script:TwConfigDir = Join-Path $Root 'config'
-    $script:TwSettingsFile = Join-Path $script:TwConfigDir 'settings.json'
-    $script:TwMoveManifest = Join-Path $script:TwConfigDir 'moves.json'
-    $script:TwLogDir = Join-Path $Root $script:TwSettings.logDir
-    $script:TwBackupDir = Join-Path $Root 'backups'
-    $script:TwHistoryDir = Join-Path $Root 'history'
-    $script:TwAppliedFile = Join-Path $script:TwHistoryDir 'applied.json'
+    $script:TwConfigDir = "$Root\config"
+    $script:TwSettingsFile = "$script:TwConfigDir\settings.json"
+    $script:TwMoveManifest = "$script:TwConfigDir\moves.json"
+    $script:TwLogDir = [IO.Path]::Combine($Root, $script:TwSettings.logDir)
+    $script:TwBackupDir = "$Root\backups"
+    $script:TwHistoryDir = "$Root\history"
+    $script:TwAppliedFile = "$script:TwHistoryDir\applied.json"
 }
 
 function Sync-TwCustomTweaks([object[]]$Catalog) {
@@ -53,7 +62,7 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     $script:TwVolumes = @()
     if (-not $DeferVolumes) { $script:TwVolumes = @(Get-TwTargetVolumes) }
     $script:TwSettings = [ordered]@{
-        language = Get-TwDefaultLanguage (Get-UICulture).Name
+        language = Get-TwDefaultLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
         targetDrive = Get-TwTargetDrive $script:TwVolumes ''
         logDir = 'logs'
         wizardCompleted = $false
@@ -62,6 +71,9 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         customTweaks = @()
         powerThrottleExe = ''
         checkUpdates = $false
+        supportReminders = $true
+        supportShownCount = 0
+        supportLastUtc = ''
         retentionDays = 0
     }
     # Keep the manifest with the settings even when the next launch is elevated.
@@ -70,10 +82,10 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         -not (Test-Path -LiteralPath (Join-Path $root 'config\moves.json')) -and
         (Test-Path -LiteralPath (Join-Path $fallback 'config\settings.json'))) { $root = $fallback }
     Set-TwDataPaths $root
-    if (Test-Path -LiteralPath $script:TwSettingsFile -PathType Leaf) {
+    if ([IO.File]::Exists($script:TwSettingsFile)) {
         try {
-            $saved = Get-Content -LiteralPath $script:TwSettingsFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-            if ($saved.language -is [string] -and $saved.language -in 'ru', 'en') {
+            $saved = [IO.File]::ReadAllText($script:TwSettingsFile) | ConvertFrom-Json -ErrorAction Stop
+            if ($saved.language -is [string] -and $saved.language -in 'ru', 'en', 'kk') {
                 $script:TwSettings.language = $saved.language.ToLowerInvariant()
             }
             if ($DeferVolumes -and $saved.targetDrive -match '^[A-Z]:$') {
@@ -95,6 +107,14 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             if ($null -ne $saved.customTweaks) {
                 $script:TwSettings.customTweaks = @($saved.customTweaks | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9._-]+$' } | Select-Object -Unique)
             }
+            if ($saved.supportReminders -is [bool]) { $script:TwSettings.supportReminders = $saved.supportReminders }
+            if ($null -ne $saved.supportShownCount) {
+                # A damaged counter must not restart the reminder cycle.
+                $script:TwSettings.supportShownCount = 3
+                if (($saved.supportShownCount -is [int] -or $saved.supportShownCount -is [long]) -and
+                    $saved.supportShownCount -in 0,1,2,3) { $script:TwSettings.supportShownCount = [int]$saved.supportShownCount }
+            }
+            if ($saved.supportLastUtc -is [string]) { $script:TwSettings.supportLastUtc = $saved.supportLastUtc }
             if ($saved.checkUpdates -is [bool]) { $script:TwSettings.checkUpdates = $saved.checkUpdates }
             if (($saved.retentionDays -is [int] -or $saved.retentionDays -is [long]) -and $saved.retentionDays -ge 0 -and $saved.retentionDays -le 3650) {
                 $script:TwSettings.retentionDays = [int]$saved.retentionDays

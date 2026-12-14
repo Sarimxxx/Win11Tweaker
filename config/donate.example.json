@@ -1,0 +1,5 @@
+[
+    { "bank": "Kaspi", "type": "phone", "value": "+7 XXX XXX XX XX", "note": "перевод по номеру" },
+    { "bank": "Freedom", "type": "card", "value": "XXXX XXXX XXXX XXXX" },
+    { "type": "link", "title": "...", "url": "https://..." }
+]

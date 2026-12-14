@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add a Kazakh translation, kk-* detection, RU/EN/KK selection in the wizard and main window, and CLI -Language kk. Check every translation and format placeholder.
+- Add About with version, MIT license, project principles, credits and links based on config/app.json.
+- Show optional support controls only with valid config/donate.json entries. Mask numbers, validate Luhn and +7 phone numbers and open HTTPS links only on click. Ship placeholders only.
+- Limit reminders to successful GUI applications, at least 30 days apart, with a lifetime cap of three per settings file. Persist opt-out and keep manual access independent.
+- Recognize the current user's drift task after relocation. Repair its action on enable and protect unrelated tasks. Ignore malformed applied.json with a warning so backups can proceed.
+- Localize CLI preview markers, correct NVIDIA answer ID 5157 and test every custom preview handler, including a missing-handler fixture.
+- Load preferences in the initial refresh worker while WPF builds the layout. Log refresh phases and add -SelfTest -VisibleStartup alongside the hidden -MeasureStartup benchmark.
+- Test support settings with disposable fixtures. Scan tracked files and the Git index for payment numbers.
+
 - Remove quality-update deferral from Guard's allowlist. Keep MPO, VRR and Downloads grouping manual-only and document their limits in [Myths](docs/Myths.md).
 - Measure refresh phases with Stopwatch. Use a lightweight first frame and overlap package and task discovery with catalog, hardware and protection checks.
 - Preview individual and batch changes, including mode selection, the wizard, drift repair and snapshot restore. Compare the plan again before writing. Add read-only CLI -WhatIf for -Apply, -Preset and -Revert with optional JSON.

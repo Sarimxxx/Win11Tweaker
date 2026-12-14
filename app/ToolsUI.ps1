@@ -51,8 +51,8 @@ function New-TwPreviewWindow([object[]]$Rows, [bool]$Batch, [bool]$Manual) {
     $view = @(foreach ($row in $Rows) {
         [pscustomobject]@{
             Id = $row.Id; Type = $row.Type; Path = $row.Path
-            Before = if ($row.Before -eq $script:D) { Get-TwText 'plan.absent' } elseif ($row.Before -eq '') { Get-TwText 'plan.blank' } else { $row.Before }
-            After = if ($row.After -eq $script:D) { Get-TwText 'plan.del' } elseif ($row.After -eq '') { Get-TwText 'plan.blank' } else { $row.After }
+            Before = Format-TwPlanValue $row.Before
+            After = Format-TwPlanValue $row.After -After
             Reboot = Get-TwText ('plan.' + $row.Reboot)
         }
     })
@@ -96,6 +96,8 @@ $ops = @(Get-TwOperations $TwRequest)
                 Save-TwPresetSettings -Primary $primary -Addons @($modes | Select-Object -Skip 1)
                 $script:PresetUiInit = $false
             }
+            try { Show-TwSupportReminder $result }
+            catch { Write-TwLog (Get-TwText 'support.error') 'WARN' }
             Update-TwState
         }
     }
@@ -216,6 +218,19 @@ if ($script:TwSettings.retentionDays) { Remove-TwExpiredBackups $script:TwSettin
 function Show-TwSettings {
     $ui.PageTitle.Text = Get-TwText 'nav.settings'
     $ui.PageHint.Text = Get-TwText 'settings.hint'
+    if ($script:DonationMethods.Count) {
+        $reminders = [Windows.Controls.CheckBox]::new(); $reminders.Style = $win.FindResource('Check')
+        $reminders.Content = Get-TwText 'support.reminders'; $reminders.IsChecked = $script:TwSettings.supportReminders
+        $reminders.Add_Click({
+            param($sender,$e)
+            try { Set-TwSupportReminders ([bool]$sender.IsChecked) }
+            catch {
+                $sender.IsChecked = $script:TwSettings.supportReminders
+                [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message))
+            }
+        })
+        Add-TwContent (New-TwRow @($reminders))
+    }
     $updates = [Windows.Controls.CheckBox]::new(); $updates.Style = $win.FindResource('Check')
     $updates.Content = Get-TwText 'settings.updates'; $updates.IsChecked = [bool]$script:TwSettings.checkUpdates
     $updates.Add_Click({

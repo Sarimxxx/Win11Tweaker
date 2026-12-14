@@ -88,7 +88,7 @@
     <!-- навигация -->
     <Style x:Key="Nav" TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="#C9CEDA"/>
-      <Setter Property="Padding" Value="10,2.5"/>
+      <Setter Property="Padding" Value="10,1.5"/>
       <Setter Property="Margin" Value="0,0.5"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
@@ -153,6 +153,8 @@
             <ProgressBar x:Name="DiskBar" Height="5" Maximum="100" Background="#232935" Foreground="#4F8CFF" BorderThickness="0"/>
           </StackPanel>
         </Border>
+        <Button x:Name="BtnSupport" DockPanel.Dock="Bottom" Style="{StaticResource Btn}"
+                Visibility="Collapsed" Margin="0,5,0,0" Padding="8,4" Foreground="#F1B8C8"/>
         <ListBox x:Name="NavList" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource Nav}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
       </DockPanel>

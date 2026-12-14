@@ -19,25 +19,36 @@ function Get-TwTaskFolder {
     return $service.GetFolder('\')
 }
 
-function Test-TwDriftTask {
-    $spec = Get-TwDriftTaskSpec
-    $folder = Get-TwTaskFolder
+function Get-TwDriftRegistration($Folder, $Spec) {
     $existing = $folder.GetTasks(1) | Where-Object { $_.Name -eq $spec.Name } | Select-Object -First 1
-    if (-not $existing) { return $false }
-    if ($existing.Definition.RegistrationInfo.Source -ne 'Win11Tweaker.Drift' -or
-        $existing.Definition.Actions.Count -ne 1 -or $existing.Definition.Actions.Item(1).Arguments -ne $spec.Arguments -or
-        $existing.Definition.Actions.Item(1).Path -ne $spec.Program) { throw (Get-TwText 'drift.foreign') }
-    return $true
+    if ($existing -and $existing.Definition.RegistrationInfo.Source -cne 'Win11Tweaker.Drift') {
+        throw (Get-TwText 'drift.foreign')
+    }
+    return $existing
+}
+
+function Test-TwDriftTask {
+    return [bool](Get-TwDriftRegistration (Get-TwTaskFolder) (Get-TwDriftTaskSpec))
 }
 
 function Set-TwDriftTask([bool]$Enable) {
     $ErrorActionPreference = 'Stop'
-    if ((Test-TwDriftTask) -eq $Enable) { return }
     $spec = Get-TwDriftTaskSpec
     $service = New-TwScheduler
     $service.Connect()
     $folder = $service.GetFolder('\')
-    if (-not $Enable) { $folder.DeleteTask($spec.Name, 0); return }
+    $existing = Get-TwDriftRegistration $folder $spec
+    if (-not $Enable) {
+        if ($existing) { $folder.DeleteTask($spec.Name, 0) }
+        return
+    }
+    $flags = 2 # TASK_CREATE, never overwrite a new registration.
+    if ($existing) {
+        $actions = $existing.Definition.Actions
+        if ($actions.Count -eq 1 -and $actions.Item(1).Arguments -eq $spec.Arguments -and
+            $actions.Item(1).Path -eq $spec.Program -and $existing.Enabled) { return }
+        $flags = 4 # TASK_UPDATE after a move, only for our own task.
+    }
     $def = $service.NewTask(0)
     $def.RegistrationInfo.Source = 'Win11Tweaker.Drift'
     $def.RegistrationInfo.Description = Get-TwText 'drift.taskHint'
@@ -51,8 +62,7 @@ function Set-TwDriftTask([bool]$Enable) {
     $trigger.Delay = 'PT1M'
     $action = $def.Actions.Create(0)
     $action.Path = $spec.Program; $action.Arguments = $spec.Arguments
-    # TASK_CREATE never overwrites another registration.
-    $null = $folder.RegisterTaskDefinition($spec.Name, $def, 2, $spec.Sid, $null, 3)
+    $null = $folder.RegisterTaskDefinition($spec.Name, $def, $flags, $spec.Sid, $null, 3)
 }
 
 function Get-TwReleaseRepo {
