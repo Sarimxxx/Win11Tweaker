@@ -40,6 +40,7 @@ function Set-TwDataPaths([string]$Root) {
     $script:TwBackupDir = "$Root\backups"
     $script:TwHistoryDir = "$Root\history"
     $script:TwAppliedFile = "$script:TwHistoryDir\applied.json"
+    $script:TwPendingRestartFile = "$script:TwHistoryDir\pending-restart.json"
 }
 
 function Sync-TwCustomTweaks([object[]]$Catalog) {

@@ -384,6 +384,17 @@ function Invoke-TwTweak($t, [bool]$Enable) {
     }
 }
 
+function Merge-TwRestartNeed([string[]]$Needs) {
+    $rank = @{ None = 0; Explorer = 1; Logoff = 2; Reboot = 3 }
+    $best = 'None'; $bestRank = 0
+    foreach ($n in $Needs) {
+        if ($n -and $rank.ContainsKey($n) -and $rank[$n] -gt $bestRank) {
+            $best = $n; $bestRank = $rank[$n]
+        }
+    }
+    return $best
+}
+
 function Restart-TwExplorer {
     Write-TwLog (Get-TwText 'explorer.restart')
     Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -393,32 +404,97 @@ function Restart-TwExplorer {
 
 function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
     $completed = [Collections.Generic.List[string]]::new()
-    $notifyExplorer = $false; $explorer = $false; $reboot = $false; $logoff = $false; $fail = 0; $i = 0
+    $failedIds = [Collections.Generic.List[string]]::new()
+    $failedNames = [Collections.Generic.List[string]]::new()
+    $needs = [Collections.Generic.List[string]]::new()
+    $fail = 0; $i = 0
     foreach ($t in $Tweaks) {
         $i++; Send-TwProgress ([int](100 * $i / [math]::Max(1, $Tweaks.Count))) $t.Name
         $result = Invoke-TwTweak $t $Enable
         if ($null -eq $result) { continue }
         if ($result) {
             $completed.Add($t.Id)
-            if ($t.Reboot -eq 'Logoff') { $logoff = $true }
-            # Metadata alone must not introduce new automatic Explorer restarts.
-            if ($t.Reboot -eq 'Explorer') {
-                if ($t.Risk -eq 'Explorer') { $explorer = $true } else { $notifyExplorer = $true }
-            }
-            if ($t.Reboot -eq 'Reboot') { $reboot = $true }
-        } else { $fail++ }
+            if ($t.Reboot -in 'Reboot', 'Logoff', 'Explorer') { $needs.Add([string]$t.Reboot) }
+        } else {
+            $fail++
+            $failedIds.Add([string]$t.Id)
+            $failedNames.Add($(if ($t.Name) { [string]$t.Name } else { [string]$t.Id }))
+        }
     }
     $script:TwCache = @{}
     if ($completed.Count) {
         try { Update-TwApplied $completed.ToArray() $Enable }
         catch { Write-TwLog ((Get-TwText 'settings.write') -f $_.Exception.Message) 'WARN' }
     }
-    if ($explorer) { Restart-TwExplorer }
-    elseif ($notifyExplorer) { Write-TwLog (Get-TwText 'explorer.required') 'WARN' }
-    if ($reboot) { Write-TwLog (Get-TwText 'reboot.required') 'WARN' }
-    elseif ($logoff) { Write-TwLog (Get-TwText 'logoff.required') 'WARN' }
+    $restartNeed = Merge-TwRestartNeed $needs.ToArray()
+    switch ($restartNeed) {
+        'Reboot'   { Write-TwLog (Get-TwText 'reboot.required') 'WARN' }
+        'Logoff'   { Write-TwLog (Get-TwText 'logoff.required') 'WARN' }
+        'Explorer' { Write-TwLog (Get-TwText 'explorer.required') 'WARN' }
+    }
     Write-TwLog ((Get-TwText 'action.result') -f $Tweaks.Count, $fail) $(if ($fail) { 'WARN' } else { 'OK' })
-    return [pscustomobject]@{ Count = $Tweaks.Count; Completed = $completed.Count; Failed = $fail; Reboot = $reboot }
+    return [pscustomobject]@{
+        Count = $Tweaks.Count; Completed = $completed.Count; Failed = $fail
+        FailedIds = $failedIds.ToArray(); FailedNames = $failedNames.ToArray()
+        Reboot = ($restartNeed -eq 'Reboot'); RestartNeed = $restartNeed
+    }
+}
+
+function Get-TwLastBootTime {
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -ErrorAction Stop
+        if ($os -and $os.LastBootUpTime) { return $os.LastBootUpTime.ToUniversalTime().ToString('o') }
+    } catch {}
+    return ''
+}
+
+function Clear-TwPendingRestart {
+    if ($script:TwPendingRestartFile -and [IO.File]::Exists($script:TwPendingRestartFile)) {
+        try { [IO.File]::Delete($script:TwPendingRestartFile) } catch {}
+    }
+}
+
+function Save-TwPendingRestart([ValidateSet('Reboot', 'Logoff')][string]$Mode = 'Reboot') {
+    if (-not $script:TwPendingRestartFile) { return }
+    $finalMode = $Mode
+    $existing = Get-TwPendingRestart
+    if ($existing -and $existing.Mode) {
+        $merged = Merge-TwRestartNeed @([string]$existing.Mode, $Mode)
+        if ($merged -in 'Reboot', 'Logoff') { $finalMode = $merged }
+    }
+    $boot = Get-TwLastBootTime
+    [void][IO.Directory]::CreateDirectory($script:TwHistoryDir)
+    Write-TwJson $script:TwPendingRestartFile @{ Mode = $finalMode; BootTime = $boot }
+}
+
+function Get-TwPendingRestart {
+    if (-not $script:TwPendingRestartFile -or -not [IO.File]::Exists($script:TwPendingRestartFile)) { return $null }
+    try {
+        $raw = [IO.File]::ReadAllText($script:TwPendingRestartFile)
+        if ($raw -notmatch '^\s*\{') { throw 'JSON' }
+        $data = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($data.Mode -isnot [string] -or $data.Mode -notin 'Reboot', 'Logoff') { throw 'Mode' }
+        $savedBoot = if ($data.BootTime -is [string]) { $data.BootTime } else { '' }
+        $curBoot = Get-TwLastBootTime
+        if ($curBoot -and $savedBoot -and $curBoot -cne $savedBoot) {
+            Clear-TwPendingRestart
+            return $null
+        }
+        return [pscustomobject]@{ Mode = [string]$data.Mode; BootTime = $savedBoot }
+    } catch {
+        Clear-TwPendingRestart
+        return $null
+    }
+}
+
+function Invoke-TwRestart([ValidateSet('Reboot', 'Logoff')][string]$Mode = 'Reboot') {
+    if ($Mode -eq 'Logoff') {
+        Clear-TwPendingRestart
+        & shutdown.exe /l
+        return
+    }
+    $msg = Get-TwText 'restart.shutdownMsg'
+    & shutdown.exe /r /t 10 /c $msg
 }
 
 function Format-TwPlanValue([string]$Value, [switch]$After) {

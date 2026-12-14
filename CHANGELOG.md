@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v2.2.0 — 2026-12-15
+
+### One-button batch apply and draft mode
+
+- Queue tweak switches into a persistent pending draft (`$script:Pending`) instead of opening a confirmation dialog on every click; highlight pending switches with an accent outline and "Will be enabled / Will be disabled" labels, preserved across page navigation, search, filters, language and Basic/Advanced switches, and state refresh.
+- Add a sticky `ApplyBar` footer showing change count, aggregated restart requirement, an inline expandable "What will change" list, **Cancel all**, and **Apply (N)** (hidden in read-only mode).
+- Apply all pending changes in a single background job with `Protect-TwBatch` for multi-tweak or Appx batches, one risk confirmation dialog only when risky tweaks (`Appx`, `ConfirmOnly`, `Caution`/`Security`, or `game.powerthrottle` without `.exe`) are staged, and a top-of-page result banner with failure details and log access.
+- Remove automatic File Explorer restarts inside `Invoke-TwTweakList`; aggregate restart needs (`Reboot > Logoff > Explorer > None`), offer an Explorer restart button in the result banner, prompt once for Reboot/Logoff with **Now / Later**, and persist deferred restarts in `history\pending-restart.json` keyed to `Win32_OperatingSystem.LastBootUpTime` so the banner clears automatically after a real reboot.
+- Stage Modes and Recommendations into the same pending draft instead of opening preview modals, keep full preview dialogs for mass/risky operations (Revert all, Snapshot restore, Drift restore, Profile import), and prompt once with **Apply and close / Close without applying / Cancel** when closing the window with unapplied changes.
+
 ## v2.1.1 — 2026-12-14
 
 - Show file extensions is a Basic, recommended tweak again. It helps ordinary users spot malware disguised as documents or photos, such as `photo.jpg.exe`. It no longer restarts File Explorer automatically.

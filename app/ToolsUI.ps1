@@ -104,6 +104,159 @@ function New-TwTable([object[]]$Rows, $Headers) {
     return $table
 }
 
+function Get-TwPendingRiskItems([System.Collections.IDictionary]$Pending, [object[]]$Catalog, [string]$ExePath = '') {
+    if (-not $Pending -or -not $Pending.Count -or -not $Catalog) { return @() }
+    $byId = @{}
+    foreach ($it in $Catalog) { $byId[$it.Id] = $it }
+    $hasExe = [bool]($ExePath -and (Test-Path -LiteralPath $ExePath -PathType Leaf))
+    $out = [Collections.Generic.List[object]]::new()
+    foreach ($id in $Pending.Keys) {
+        if ($Pending[$id] -ne 'On' -or -not $byId.ContainsKey($id)) { continue }
+        $t = $byId[$id]
+        $missingExe = ($t.Id -eq 'game.powerthrottle' -and -not $hasExe)
+        if ($t.Appx -or $t.ConfirmOnly -or $t.Risk -in 'Caution', 'Security' -or $missingExe) {
+            $aff = if ($t.Affects) { [string]$t.Affects } else { [string]$t.Desc }
+            $out.Add([pscustomobject]@{
+                Id = $t.Id; Name = $t.Name; Affects = $aff; Risk = $t.Risk; MissingExe = $missingExe
+            })
+        }
+    }
+    return $out.ToArray()
+}
+
+function New-TwRiskConfirmWindow([object[]]$RiskItems) {
+    $dialog = [Windows.Window]::new()
+    if ($win -and $win.IsVisible) { $dialog.Owner = $win }
+    $dialog.WindowStartupLocation = 'CenterOwner'
+    $dialog.Width = 640; $dialog.MinWidth = 460; $dialog.MinHeight = 260
+    $dialog.SizeToContent = 'Height'
+    $dialog.MaxHeight = [math]::Min(620, [Windows.SystemParameters]::WorkArea.Height)
+    $dialog.ShowInTaskbar = $false
+    $dialog.Title = Get-TwText 'risk.title'
+    $dialog.Background = Get-TwBrush 'BgBase'
+    $dialog.Foreground = Get-TwBrush 'TextPrimary'
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $dialog.FontSize = 14
+    if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
+
+    $header = [Windows.Controls.StackPanel]::new(); $header.Margin = New-TwThickness 0 0 0 12
+    [void]$header.Children.Add((New-TwTextBlock (Get-TwText 'risk.title') 20 'TextPrimary' 'SemiBold'))
+    $hint = New-TwTextBlock (Get-TwText 'risk.hint') 13.5 'TextSecondary'; $hint.Margin = New-TwThickness 0 4 0 0
+    [void]$header.Children.Add($hint)
+    [Windows.Controls.DockPanel]::SetDock($header, 'Top'); [void]$dock.Children.Add($header)
+
+    $back = New-TwButton (Get-TwText 'risk.back'); $back.IsCancel = $true; $back.IsDefault = $true
+    $go = New-TwButton (Get-TwText 'risk.applyAll') 'BtnAccent'
+    $go.Add_Click({ param($sender, $e) [Windows.Window]::GetWindow($sender).DialogResult = $true })
+    $buttons = New-TwRow @($back, $go); $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = New-TwThickness 0 14 0 0
+    [Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom'); [void]$dock.Children.Add($buttons)
+
+    $sv = [Windows.Controls.ScrollViewer]::new(); $sv.VerticalScrollBarVisibility = 'Auto'; $sv.MaxHeight = 360
+    Enable-TwSmoothScroll $sv
+    $list = [Windows.Controls.StackPanel]::new()
+    foreach ($ri in @($RiskItems)) {
+        $card = New-TwCard 'WarningBg'
+        $card.BorderBrush = Get-TwBrush 'WarningBorder'
+        $sp = [Windows.Controls.StackPanel]::new()
+        [void]$sp.Children.Add((New-TwTextBlock $ri.Name 14 'TextPrimary' 'SemiBold'))
+        if ($ri.Affects) {
+            $af = New-TwTextBlock $ri.Affects 12.5 'TextSecondary'; $af.Margin = New-TwThickness 0 4 0 0
+            [void]$sp.Children.Add($af)
+        }
+        if ($ri.MissingExe) {
+            $me = New-TwTextBlock (Get-TwText 'risk.noExe') 12.5 'Warning'; $me.Margin = New-TwThickness 0 4 0 0
+            [void]$sp.Children.Add($me)
+        }
+        $card.Child = $sp
+        [void]$list.Children.Add($card)
+    }
+    $sv.Content = $list
+    [void]$dock.Children.Add($sv)
+    $dialog.Content = $dock
+    return $dialog
+}
+
+function New-TwRestartWindow([ValidateSet('Reboot', 'Logoff')][string]$Mode = 'Reboot') {
+    $dialog = [Windows.Window]::new()
+    if ($win -and $win.IsVisible) { $dialog.Owner = $win }
+    $dialog.WindowStartupLocation = 'CenterOwner'
+    $dialog.Width = 500; $dialog.MinWidth = 380; $dialog.SizeToContent = 'Height'
+    $dialog.ShowInTaskbar = $false; $dialog.ResizeMode = 'NoResize'
+    $titleKey = if ($Mode -eq 'Logoff') { 'restart.logoffTitle' } else { 'restart.title' }
+    $promptKey = if ($Mode -eq 'Logoff') { 'restart.logoffPrompt' } else { 'restart.rebootPrompt' }
+    $nowKey = if ($Mode -eq 'Logoff') { 'restart.logoffNow' } else { 'restart.rebootNow' }
+    $dialog.Title = Get-TwText $titleKey
+    $dialog.Background = Get-TwBrush 'BgBase'
+    $dialog.Foreground = Get-TwBrush 'TextPrimary'
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $dialog.FontSize = 14
+    if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 18
+
+    $later = New-TwButton (Get-TwText 'restart.later'); $later.IsCancel = $true; $later.IsDefault = $true
+    $now = New-TwButton (Get-TwText $nowKey) 'BtnAccent'
+    $now.Add_Click({ param($sender, $e) [Windows.Window]::GetWindow($sender).DialogResult = $true })
+    $buttons = New-TwRow @($later, $now); $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = New-TwThickness 0 18 0 0
+    [Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom'); [void]$dock.Children.Add($buttons)
+
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-TwTextBlock (Get-TwText $titleKey) 18 'TextPrimary' 'SemiBold'))
+    $tb = New-TwTextBlock (Get-TwText $promptKey) 14 'TextSecondary'; $tb.Margin = New-TwThickness 0 8 0 0
+    [void]$body.Children.Add($tb)
+    [void]$dock.Children.Add($body)
+    $dialog.Content = $dock
+    return $dialog
+}
+
+function Invoke-TwRestartPrompt([string]$Mode) {
+    if ($Mode -notin 'Reboot', 'Logoff') { return 'None' }
+    $dlg = New-TwRestartWindow $Mode
+    if ($dlg.ShowDialog() -eq $true) {
+        Invoke-TwRestart -Mode $Mode
+        return 'Now'
+    }
+    if (-not $SelfTest) { Save-TwPendingRestart -Mode $Mode }
+    $script:PendingRestart = [pscustomobject]@{ Mode = $Mode; BootTime = '' }
+    if (Get-Command Update-TwRestartBanner -ErrorAction SilentlyContinue) { Update-TwRestartBanner }
+    return 'Later'
+}
+
+function New-TwUnsavedWindow([int]$Count) {
+    $dialog = [Windows.Window]::new()
+    if ($win -and $win.IsVisible) { $dialog.Owner = $win }
+    $dialog.WindowStartupLocation = 'CenterOwner'
+    $dialog.Width = 540; $dialog.MinWidth = 420; $dialog.SizeToContent = 'Height'
+    $dialog.ShowInTaskbar = $false; $dialog.ResizeMode = 'NoResize'
+    $dialog.Title = Get-TwText 'unsaved.title'
+    $dialog.Background = Get-TwBrush 'BgBase'
+    $dialog.Foreground = Get-TwBrush 'TextPrimary'
+    $dialog.FontFamily = [Windows.Media.FontFamily]::new('Segoe UI Variable, Segoe UI')
+    $dialog.FontSize = 14
+    if ($win -and $win.Resources) { $dialog.Resources = $win.Resources }
+    $dialog.Tag = @{ Result = 'Cancel' }
+
+    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 18
+    $btnCancel = New-TwButton (Get-TwText 'unsaved.cancel') 'Btn'
+    $btnCancel.IsCancel = $true; $btnCancel.IsDefault = $true
+    $btnCancel.Add_Click({ param($s, $e) $w = [Windows.Window]::GetWindow($s); $w.Tag.Result = 'Cancel'; $w.Close() })
+    $btnDiscard = New-TwButton (Get-TwText 'unsaved.discard') 'Btn'
+    $btnDiscard.Add_Click({ param($s, $e) $w = [Windows.Window]::GetWindow($s); $w.Tag.Result = 'Discard'; $w.Close() })
+    $btnApply = New-TwButton (Get-TwText 'unsaved.applyClose') 'BtnAccent'
+    $btnApply.Add_Click({ param($s, $e) $w = [Windows.Window]::GetWindow($s); $w.Tag.Result = 'Apply'; $w.Close() })
+    $buttons = New-TwRow @($btnCancel, $btnDiscard, $btnApply)
+    $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = New-TwThickness 0 18 0 0
+    [Windows.Controls.DockPanel]::SetDock($buttons, 'Bottom'); [void]$dock.Children.Add($buttons)
+
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-TwTextBlock (Get-TwText 'unsaved.title') 18 'TextPrimary' 'SemiBold'))
+    $tb = New-TwTextBlock ((Get-TwText 'unsaved.prompt') -f $Count) 14 'TextSecondary'; $tb.Margin = New-TwThickness 0 8 0 0
+    [void]$body.Children.Add($tb)
+    [void]$dock.Children.Add($body)
+    $dialog.Content = $dock
+    return $dialog
+}
+
 function New-TwPreviewWindow([object[]]$Rows, [bool]$Batch, [bool]$Manual, [object[]]$Skipped = @()) {
     $dialog = [Windows.Window]::new()
     if ($win.IsVisible) { $dialog.Owner = $win }
@@ -199,6 +352,12 @@ $ops = @(Get-TwOperations $TwRequest)
             }
             try { Show-TwSupportReminder $result }
             catch { Write-TwLog (Get-TwText 'support.error') 'WARN' }
+            if ($result -and $result.Success -and $result.PSObject.Properties['RestartNeed']) {
+                if ($result.RestartNeed -in 'Reboot', 'Logoff') { [void](Invoke-TwRestartPrompt $result.RestartNeed) }
+                elseif ($result.RestartNeed -eq 'Explorer' -and (Get-Command Show-TwResultBanner -ErrorAction SilentlyContinue)) {
+                    Show-TwResultBanner ([pscustomobject]@{ Total = [math]::Max(1, [int]$result.Applied); Applied = [math]::Max(1, [int]$result.Applied); Failed = 0; FailedNames = @(); RestartNeed = 'Explorer' })
+                }
+            }
             Update-TwState
         }
     }
@@ -235,6 +394,16 @@ function Show-TwProfileDialog([switch]$Export, $Checks) {
             $script:PresetUiInit = $true
             Show-TwPage 'presets'
             Write-TwLog (Get-TwText 'profile.loaded') 'OK'
+            if ($script:IsAdmin -and $script:State) {
+                $modes = @($profile.mode) + @($profile.addons)
+                $sel = Resolve-TwPresetSelection -PresetIds $modes -Catalog $script:TwCatalog -StateMap $script:State.Tweaks -Experience $script:TwSettings.experience
+                $todo = @($sel.Tweaks | Where-Object { (Get-TwItemState $_.Id) -in 'Off', 'Partial' })
+                if ($todo.Count -gt 0) {
+                    $req = @{ Kind = 'Preset'; Ids = @($todo.Id); Modes = $modes; Batch = $true; Experience = $script:TwSettings.experience; Skipped = @($sel.SkippedAdvanced) }
+                    if ($profile.mode -eq 'custom') { $req['Custom'] = @($profile.tweaks) }
+                    Start-TwPreview $req
+                }
+            }
         }
     }
 }

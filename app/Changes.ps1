@@ -168,11 +168,14 @@ function Invoke-TwConfirmedPlan($Request, [object[]]$Approved) {
         Protect-TwBatch $script:TwCatalog
     }
     $failed = 0; $applied = 0
+    $needs = [Collections.Generic.List[string]]::new()
     foreach ($op in $operations) {
         if (-not $op.Tweaks.Count) { continue }
         $result = Invoke-TwTweakList $op.Tweaks $op.Enable
         $failed += $result.Failed
         if ($op.Enable) { $applied += $result.Completed }
+        if ($result.PSObject.Properties['RestartNeed'] -and $result.RestartNeed) { $needs.Add([string]$result.RestartNeed) }
+        elseif ($result.Reboot) { $needs.Add('Reboot') }
     }
     if (-not $failed -and $Request.Kind -eq 'Snapshot' -and $operations.Count -and $operations[0].Metadata) {
         $meta = $operations[0].Metadata
@@ -182,5 +185,69 @@ function Invoke-TwConfirmedPlan($Request, [object[]]$Approved) {
         [void][IO.Directory]::CreateDirectory($script:TwHistoryDir)
         Write-TwJson $script:TwAppliedFile @{ Ids = $tracked }
     }
-    [pscustomobject]@{ Success = ($failed -eq 0); Applied = $applied; Request = $Request }
+    [pscustomobject]@{ Success = ($failed -eq 0); Applied = $applied; Request = $Request; RestartNeed = (Merge-TwRestartNeed $needs.ToArray()) }
+}
+
+function Invoke-TwPendingPlan([string[]]$EnableIds = @(), [string[]]$DisableIds = @(), [string]$PendingExe = '') {
+    $ErrorActionPreference = 'Stop'
+    $oldExe = if ($script:TwSettings) { $script:TwSettings.powerThrottleExe } else { '' }
+    if ($PendingExe -and $script:TwSettings) { $script:TwSettings.powerThrottleExe = $PendingExe }
+    try {
+        $byId = @{}
+        foreach ($item in $script:TwCatalog) { $byId[$item.Id] = $item }
+        $enList = [Collections.Generic.List[object]]::new()
+        $seenEn = @{}
+        foreach ($id in @($EnableIds)) {
+            if ($id -and $byId.ContainsKey($id) -and -not $seenEn.ContainsKey($id)) {
+                $seenEn[$id] = $true; $enList.Add($byId[$id])
+            }
+        }
+        $disList = [Collections.Generic.List[object]]::new()
+        $seenDis = @{}
+        foreach ($id in @($DisableIds)) {
+            if ($id -and $byId.ContainsKey($id) -and -not $seenDis.ContainsKey($id) -and -not $seenEn.ContainsKey($id)) {
+                $seenDis[$id] = $true; $disList.Add($byId[$id])
+            }
+        }
+        $enOp = if ($enList.Count) { New-TwOperation $enList.ToArray() $true } else { [pscustomobject]@{ Rows = @(); Tweaks = @(); Enable = $true } }
+        $disOp = if ($disList.Count) { New-TwOperation $disList.ToArray() $false } else { [pscustomobject]@{ Rows = @(); Tweaks = @(); Enable = $false } }
+        $total = $enOp.Tweaks.Count + $disOp.Tweaks.Count
+        if ($total -eq 0) {
+            return [pscustomobject]@{
+                Success = $true; Total = 0; Applied = 0; EnabledApplied = 0
+                Failed = 0; FailedNames = @(); RestartNeed = 'None'
+            }
+        }
+        $hasAppx = ($enOp.Rows.Type -contains 'Appx') -or ($disOp.Rows.Type -contains 'Appx') -or
+                   (@($enOp.Tweaks + $disOp.Tweaks | Where-Object { $_.Appx }).Count -gt 0)
+        if ($total -gt 1 -or $hasAppx) {
+            Protect-TwBatch $script:TwCatalog
+        }
+        $applied = 0; $enabledApplied = 0; $failed = 0
+        $failedNames = [Collections.Generic.List[string]]::new()
+        $needs = [Collections.Generic.List[string]]::new()
+        if ($enOp.Tweaks.Count) {
+            $rEn = Invoke-TwTweakList $enOp.Tweaks $true
+            $applied += [int]$rEn.Completed
+            $enabledApplied += [int]$rEn.Completed
+            $failed += [int]$rEn.Failed
+            if ($rEn.PSObject.Properties['FailedNames']) { foreach ($fn in @($rEn.FailedNames)) { $failedNames.Add([string]$fn) } }
+            if ($rEn.PSObject.Properties['RestartNeed'] -and $rEn.RestartNeed) { $needs.Add([string]$rEn.RestartNeed) }
+            elseif ($rEn.Reboot) { $needs.Add('Reboot') }
+        }
+        if ($disOp.Tweaks.Count) {
+            $rDis = Invoke-TwTweakList $disOp.Tweaks $false
+            $applied += [int]$rDis.Completed
+            $failed += [int]$rDis.Failed
+            if ($rDis.PSObject.Properties['FailedNames']) { foreach ($fn in @($rDis.FailedNames)) { $failedNames.Add([string]$fn) } }
+            if ($rDis.PSObject.Properties['RestartNeed'] -and $rDis.RestartNeed) { $needs.Add([string]$rDis.RestartNeed) }
+            elseif ($rDis.Reboot) { $needs.Add('Reboot') }
+        }
+        return [pscustomobject]@{
+            Success = ($failed -eq 0); Total = $total; Applied = $applied; EnabledApplied = $enabledApplied
+            Failed = $failed; FailedNames = $failedNames.ToArray(); RestartNeed = (Merge-TwRestartNeed $needs.ToArray())
+        }
+    } finally {
+        if ($PendingExe -and $script:TwSettings) { $script:TwSettings.powerThrottleExe = $oldExe }
+    }
 }

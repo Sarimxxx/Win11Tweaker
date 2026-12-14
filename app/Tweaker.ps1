@@ -340,6 +340,14 @@ $script:FilterRisk   = 'All'
 $script:FilterOs     = 'All'
 $script:FilterReboot = 'All'
 $script:SortOrder    = 'Default'
+$script:Pending      = [ordered]@{}
+$script:PendingExe   = $null
+$script:PendingMeta  = $null
+$script:PendingExpanded = $false
+$script:TweakRowControls = @{}
+$script:LastApplyResult = $null
+$script:PendingRestart = $null
+$script:CloseAfterApply = $false
 
 # ------------------------------------------------------------ помощники UI
 function Get-TwBrush([string]$Key) {
@@ -487,6 +495,11 @@ function Set-TwBusy([bool]$Busy, [string]$Text = '', [bool]$Cancellable = $false
     $ui.BtnRefresh.IsEnabled = -not $Busy
     $ui.DriftRestore.IsEnabled = (-not $Busy) -and $script:IsAdmin
     $ui.ContentHost.IsEnabled = (-not $Busy) -and [bool]$script:State
+    if ($ui.BtnApplyCancel) { $ui.BtnApplyCancel.IsEnabled = (-not $Busy) -and $script:IsAdmin }
+    if ($ui.BtnApplyCommit) { $ui.BtnApplyCommit.IsEnabled = (-not $Busy) -and $script:IsAdmin -and ($script:Pending.Count -gt 0) }
+    if ($ui.BtnApplyDetails) { $ui.BtnApplyDetails.IsEnabled = -not $Busy }
+    if ($ui.BtnRestartNow) { $ui.BtnRestartNow.IsEnabled = -not $Busy }
+    if ($ui.BtnResultExplorer) { $ui.BtnResultExplorer.IsEnabled = -not $Busy }
     if ($ui.BtnCancelJob) {
         $ui.BtnCancelJob.Visibility = if ($Busy -and $Cancellable) { 'Visible' } else { 'Collapsed' }
         $ui.BtnCancelJob.IsEnabled = ($Busy -and $Cancellable)
@@ -610,6 +623,7 @@ $startup = @(Get-TwStartupItems)
 $times.Startup = $clock.ElapsedMilliseconds
 $drift = @(Get-TwDrift $tw)
 $updated = $drift.Count -gt 0 -and (Test-TwRecentUpdate)
+$pendingRestart = Get-TwPendingRestart
 # Do not send script blocks tied to the worker runspace back to WPF.
 $display = foreach ($item in $script:TwCatalog) {
     [pscustomobject]@{
@@ -625,7 +639,7 @@ $display = foreach ($item in $script:TwCatalog) {
     Tweaks = $tw; Moves = $mv; Guard = $guard; Startup = $startup; Timings = $times
     FreeSystem = $vol.AvailableFreeSpace; SizeSystem = $vol.TotalSize
     Volumes = $volumes; Target = $target; Sys = $sysInfo
-    GamingApps = $gamingApps; Suggestion = $suggestion; Drift = $drift; Updated = $updated
+    GamingApps = $gamingApps; Suggestion = $suggestion; Drift = $drift; Updated = $updated; PendingRestart = $pendingRestart
 }
 '@
 
@@ -665,6 +679,9 @@ function Update-TwState($Startup = $null) {
         }
         Update-TwDisk
         Update-TwDriftBanner
+        $script:PendingRestart = if ($r.PSObject.Properties['PendingRestart']) { $r.PendingRestart } else { $null }
+        Update-TwRestartBanner
+        Sync-TwPendingWithState
         Set-TwBusy $false
         Show-TwPage $script:Page
         $initial = $script:StartupWatch.IsRunning
@@ -816,6 +833,165 @@ function New-TwDetailsToggle([string]$DescText, [string]$WhyText = '', [string]$
     return $wrap
 }
 
+function Get-TwPendingRestartNeed {
+    if (-not $script:Pending -or -not $script:Pending.Count -or -not $script:TwCatalog) { return 'None' }
+    $byId = @{}
+    foreach ($it in $script:TwCatalog) { $byId[$it.Id] = $it }
+    $needs = @(foreach ($id in $script:Pending.Keys) {
+        if ($byId.ContainsKey($id) -and $byId[$id].Reboot) { [string]$byId[$id].Reboot }
+    })
+    return (Merge-TwRestartNeed $needs)
+}
+
+function Set-TwPendingChange([string]$Id, [string]$Target) {
+    if (-not $Id) { return }
+    $cur = Get-TwItemState $Id
+    if ($cur -eq 'NA') {
+        if ($script:Pending.Contains($Id)) { $script:Pending.Remove($Id) }
+        return
+    }
+    if ($Target -eq $cur) {
+        if ($script:Pending.Contains($Id)) { $script:Pending.Remove($Id) }
+    } elseif ($Target -in 'On', 'Off') {
+        $script:Pending[$Id] = $Target
+    }
+    if (-not $script:Pending.Contains('game.powerthrottle')) { $script:PendingExe = $null }
+    if (-not $script:Pending.Count) {
+        $script:PendingMeta = $null
+        $script:PendingExpanded = $false
+    }
+}
+
+function Clear-TwPending {
+    $ids = @($script:Pending.Keys)
+    $script:Pending.Clear()
+    $script:PendingExe = $null
+    $script:PendingMeta = $null
+    $script:PendingExpanded = $false
+    foreach ($id in $ids) { Update-TwTweakRowVisual $id }
+    Update-TwApplyBar
+}
+
+function Sync-TwPendingWithState {
+    if (-not $script:Pending -or -not $script:Pending.Count) { Update-TwApplyBar; return }
+    $byId = @{}
+    foreach ($it in @($script:TwCatalog)) { $byId[$it.Id] = $it }
+    foreach ($id in @($script:Pending.Keys)) {
+        $st = Get-TwItemState $id
+        if (-not $byId.ContainsKey($id) -or $st -eq 'NA') {
+            $label = if ($byId.ContainsKey($id) -and $byId[$id].Name) { $byId[$id].Name } else { $id }
+            $script:Pending.Remove($id)
+            Write-TwLog ((Get-TwText 'pending.removedNa') -f $label) 'WARN'
+        } elseif ($st -eq $script:Pending[$id]) {
+            $script:Pending.Remove($id)
+        }
+    }
+    if (-not $script:Pending.Contains('game.powerthrottle')) { $script:PendingExe = $null }
+    if (-not $script:Pending.Count) {
+        $script:PendingMeta = $null
+        $script:PendingExpanded = $false
+    }
+    Update-TwApplyBar
+}
+
+function Update-TwTweakRowVisual([string]$Id) {
+    if (-not $script:TweakRowControls -or -not $script:TweakRowControls.ContainsKey($Id)) { return }
+    $row = $script:TweakRowControls[$Id]
+    $state = Get-TwItemState $Id
+    $isPending = $script:Pending.Contains($Id)
+    $card = $row.Card
+    $st = $row.Status
+    $cb = $row.Switch
+    $swBorder = $row.SwitchBorder
+    if ($isPending) {
+        $target = [string]$script:Pending[$Id]
+        $cb.IsChecked = ($target -eq 'On')
+        $st.Text = Get-TwText $(if ($target -eq 'On') { 'pending.willEnable' } else { 'pending.willDisable' })
+        $st.Foreground = Get-TwBrush 'Accent'
+        $st.FontWeight = [Windows.FontWeights]::SemiBold
+        $swBorder.BorderBrush = Get-TwBrush 'Accent'
+        $card.Background = Get-TwBrush 'SurfaceSelected'
+        if (-not $row.Flat) { $card.BorderBrush = Get-TwBrush 'Accent' }
+    } else {
+        switch ($state) {
+            'On'      { $cb.IsChecked = $true; $st.Text = Get-TwText 'state.on'; $st.Foreground = Get-TwBrush 'TextSecondary' }
+            'Partial' { $cb.IsChecked = $null; $st.Text = Get-TwText 'state.partial'; $st.Foreground = Get-TwBrush 'Warning' }
+            'Off'     { $cb.IsChecked = $false; $st.Text = Get-TwText 'state.off'; $st.Foreground = Get-TwBrush 'Muted' }
+            'NA'      { $cb.IsChecked = $false; $st.Text = Get-TwText 'state.na'; $st.Foreground = Get-TwBrush 'Muted' }
+            default   { $cb.IsChecked = $false; $st.Text = '…'; $st.Foreground = Get-TwBrush 'Muted' }
+        }
+        $st.FontWeight = [Windows.FontWeights]::Normal
+        $swBorder.BorderBrush = [Windows.Media.Brushes]::Transparent
+        $card.Background = if ($row.Flat) { [Windows.Media.Brushes]::Transparent } else { Get-TwBrush 'Card' }
+        $card.BorderBrush = Get-TwBrush 'Line'
+    }
+}
+
+function Update-TwApplyBar {
+    if (-not $ui -or -not $ui.ApplyBar) { return }
+    if (-not $script:IsAdmin -or -not $script:Pending -or $script:Pending.Count -eq 0) {
+        $ui.ApplyBar.Visibility = 'Collapsed'
+        if ($ui.ApplyDetailsWrap) { $ui.ApplyDetailsWrap.Visibility = 'Collapsed' }
+        return
+    }
+    $count = $script:Pending.Count
+    $ui.ApplyBar.Visibility = 'Visible'
+    $ui.ApplyCountText.Text = (Get-TwText 'pending.count') -f $count
+    $ui.BtnApplyCancel.Content = Get-TwText 'pending.cancelAll'
+    $ui.BtnApplyCommit.Content = (Get-TwText 'pending.applyBtn') -f $count
+    $ui.BtnApplyCommit.IsEnabled = (-not [bool]$script:Job) -and $script:IsAdmin
+    $ui.BtnApplyCancel.IsEnabled = (-not [bool]$script:Job) -and $script:IsAdmin
+    $ui.BtnApplyDetails.Content = Get-TwText $(if ($script:PendingExpanded) { 'pending.hideDetails' } else { 'pending.showDetails' })
+
+    $need = Get-TwPendingRestartNeed
+    $hintParts = [Collections.Generic.List[string]]::new()
+    switch ($need) {
+        'Reboot'   { $hintParts.Add((Get-TwText 'pending.needReboot')) }
+        'Logoff'   { $hintParts.Add((Get-TwText 'pending.needLogoff')) }
+        'Explorer' { $hintParts.Add((Get-TwText 'pending.needExplorer')) }
+    }
+    if ($script:PendingMeta -and $script:PendingMeta.HintKey) {
+        $hintParts.Add((Get-TwText ([string]$script:PendingMeta.HintKey)))
+    } elseif ($script:PendingMeta -and $script:PendingMeta.HintText) {
+        $hintParts.Add([string]$script:PendingMeta.HintText)
+    }
+    if ($hintParts.Count -gt 0) {
+        $ui.ApplyHintText.Text = $hintParts -join '  ·  '
+        $ui.ApplyHintText.Foreground = if ($need -ne 'None') { Get-TwBrush 'Warning' } else { Get-TwBrush 'TextSecondary' }
+        $ui.ApplyHintText.Visibility = 'Visible'
+    } else {
+        $ui.ApplyHintText.Text = ''
+        $ui.ApplyHintText.Visibility = 'Collapsed'
+    }
+
+    if ($script:PendingExpanded) {
+        $ui.ApplyDetailsList.Children.Clear()
+        $byId = @{}
+        foreach ($it in @($script:TwCatalog)) { $byId[$it.Id] = $it }
+        $enLabel = Get-TwText 'pending.actionEnable'
+        $disLabel = Get-TwText 'pending.actionDisable'
+        foreach ($id in $script:Pending.Keys) {
+            $tName = if ($byId.ContainsKey($id) -and $byId[$id].Name) { $byId[$id].Name } else { $id }
+            $act = if ($script:Pending[$id] -eq 'On') { $enLabel } else { $disLabel }
+            $row = [Windows.Controls.DockPanel]::new(); $row.Margin = New-TwThickness 0 2 0 2
+            $actBadge = New-TwBadge $act 'SurfaceSecondary' $(if ($script:Pending[$id] -eq 'On') { 'Accent' } else { 'TextSecondary' })
+            [Windows.Controls.DockPanel]::SetDock($actBadge, 'Right')
+            [void]$row.Children.Add($actBadge)
+            [void]$row.Children.Add((New-TwTextBlock $tName 12.5 'TextPrimary'))
+            [void]$ui.ApplyDetailsList.Children.Add($row)
+        }
+        if ($script:PendingMeta -and $script:PendingMeta.Skipped -and $script:PendingMeta.Skipped.Count -gt 0) {
+            $skipNames = @($script:PendingMeta.Skipped | ForEach-Object { if ($_.Name) { $_.Name } else { [string]$_ } })
+            $skipHdr = New-TwTextBlock (((Get-TwText 'preset.skippedHeader') -f $skipNames.Count) + ': ' + ($skipNames -join ', ')) 12 'Muted'
+            $skipHdr.Margin = New-TwThickness 0 6 0 0
+            [void]$ui.ApplyDetailsList.Children.Add($skipHdr)
+        }
+        $ui.ApplyDetailsWrap.Visibility = 'Visible'
+    } else {
+        $ui.ApplyDetailsWrap.Visibility = 'Collapsed'
+    }
+}
+
 function New-TwTweakRow($t, [switch]$Flat, [switch]$LastRow) {
     $state = Get-TwItemState $t.Id
     if ($Flat) {
@@ -852,8 +1028,9 @@ function New-TwTweakRow($t, [switch]$Flat, [switch]$LastRow) {
     [void]$txt.Children.Add($titleRow)
 
     $whatText = if ($t.What) { $t.What } else { $t.Desc }
-    if ($t.Id -eq 'game.powerthrottle' -and $script:TwSettings.powerThrottleExe) {
-        $whatText += '  [' + (Split-Path -Leaf $script:TwSettings.powerThrottleExe) + ']'
+    $shownExe = if ($script:PendingExe) { $script:PendingExe } else { $script:TwSettings.powerThrottleExe }
+    if ($t.Id -eq 'game.powerthrottle' -and $shownExe) {
+        $whatText += '  [' + (Split-Path -Leaf $shownExe) + ']'
     }
     $whatTb = New-TwTextBlock $whatText 13.5 'TextSecondary'; $whatTb.Margin = New-TwThickness 0 4 0 0
     [void]$txt.Children.Add($whatTb)
@@ -893,10 +1070,19 @@ function New-TwTweakRow($t, [switch]$Flat, [switch]$LastRow) {
     }
     if (-not $script:IsAdmin -or ($t.EnableOnly -and $state -eq 'On')) { $cb.IsEnabled = $false }
     $cb.Add_Click({ param($s, $e) try { Invoke-TwToggle $s } catch { Write-TwLog "UI: $($_.Exception.Message)" 'ERR' } })
-    [void]$right.Children.Add($cb)
+    $swBorder = [Windows.Controls.Border]::new()
+    $swBorder.CornerRadius = [Windows.CornerRadius]::new(13)
+    $swBorder.BorderThickness = New-TwThickness 1.5 1.5 1.5 1.5
+    $swBorder.Padding = New-TwThickness 2 2 2 2
+    $swBorder.BorderBrush = [Windows.Media.Brushes]::Transparent
+    $swBorder.VerticalAlignment = 'Center'
+    $swBorder.Child = $cb
+    [void]$right.Children.Add($swBorder)
 
     [Windows.Controls.Grid]::SetColumn($right, 2); [void]$g.Children.Add($right)
     $card.Child = $g
+    $script:TweakRowControls[$t.Id] = @{ Card = $card; Status = $st; Switch = $cb; SwitchBorder = $swBorder; Flat = [bool]$Flat; LastRow = [bool]$LastRow; Item = $t }
+    Update-TwTweakRowVisual $t.Id
     return $card
 }
 
@@ -916,21 +1102,207 @@ function Add-TwTweakList([object[]]$Items) {
 }
 
 function Invoke-TwToggle($cb) {
+    if (-not $script:IsAdmin) { return }
     $t = $script:TwCatalog | Where-Object { $_.Id -eq $cb.Tag } | Select-Object -First 1
-    $enable = ($cb.IsChecked -eq $true)
-    $selectedExe = $null
-    if ($t.Id -eq 'game.powerthrottle' -and $enable -and (-not $script:TwSettings.powerThrottleExe -or -not (Test-Path -LiteralPath $script:TwSettings.powerThrottleExe -PathType Leaf))) {
-        $selectedExe = Select-TwThrottleExe -Preview
-        if (-not $selectedExe) { Show-TwPage $script:Page; return }
+    if (-not $t) { return }
+    $cur = Get-TwItemState $t.Id
+    if ($cur -eq 'NA') { return }
+    if ($script:Pending.Contains($t.Id)) {
+        $script:Pending.Remove($t.Id)
+        if ($t.Id -eq 'game.powerthrottle') { $script:PendingExe = $null }
+        if (-not $script:Pending.Count) {
+            $script:PendingMeta = $null
+            $script:PendingExpanded = $false
+        }
+    } else {
+        $target = if ($cur -eq 'On') { 'Off' } else { 'On' }
+        if ($target -eq 'Off' -and $t.EnableOnly) {
+            Update-TwTweakRowVisual $t.Id
+            return
+        }
+        if ($t.Id -eq 'game.powerthrottle' -and $target -eq 'On' -and
+            (-not $script:TwSettings.powerThrottleExe -or -not (Test-Path -LiteralPath $script:TwSettings.powerThrottleExe -PathType Leaf)) -and
+            -not $script:PendingExe) {
+            $selectedExe = Select-TwThrottleExe -Preview
+            if (-not $selectedExe) {
+                Update-TwTweakRowVisual $t.Id
+                return
+            }
+            $script:PendingExe = $selectedExe
+        }
+        $script:Pending[$t.Id] = $target
     }
-    $ask = $null
-    if ($t.Appx -and $enable) {
-        $ask = (Get-TwText 'ask.remove') + [Environment]::NewLine + ($t.Appx -join [Environment]::NewLine)
-    } elseif (($t.ConfirmOnly -or $t.Risk -in 'Caution', 'Security') -and $enable) {
-        $ask = ((Get-TwText 'ask.apply') -f $t.Name) + [Environment]::NewLine + $t.Desc
+    Update-TwTweakRowVisual $t.Id
+    Update-TwApplyBar
+}
+
+function Hide-TwResultBanner {
+    $script:LastApplyResult = $null
+    if ($ui -and $ui.ResultBanner) { $ui.ResultBanner.Visibility = 'Collapsed' }
+}
+
+function Update-TwRestartBanner {
+    if (-not $ui -or -not $ui.RestartBanner) { return }
+    if ($script:PendingRestart -and $script:PendingRestart.Mode -in 'Reboot', 'Logoff') {
+        $isLogoff = ($script:PendingRestart.Mode -eq 'Logoff')
+        $ui.RestartText.Text = Get-TwText $(if ($isLogoff) { 'restart.bannerLogoff' } else { 'restart.bannerReboot' })
+        $ui.BtnRestartNow.Content = Get-TwText $(if ($isLogoff) { 'restart.bannerBtnLogoff' } else { 'restart.bannerBtnReboot' })
+        $ui.BtnRestartNow.IsEnabled = -not [bool]$script:Job
+        $ui.RestartBanner.Visibility = 'Visible'
+    } else {
+        $ui.RestartBanner.Visibility = 'Collapsed'
     }
-    if ($ask -and (Show-TwMessage $ask 'YesNo' 'Warning') -ne 'Yes') { Show-TwPage $script:Page; return }
-    Start-TwPreview @{ Kind = $(if ($enable) { 'Apply' } else { 'Revert' }); Ids = @($t.Id); Batch = [bool]$t.Appx; Exe = $selectedExe }
+}
+
+function Show-TwResultBanner($Result) {
+    $script:LastApplyResult = $Result
+    if (-not $ui -or -not $ui.ResultBanner) { return }
+    if ($ui.BtnResultExplorer) { $ui.BtnResultExplorer.Visibility = 'Collapsed' }
+    if (-not $Result) {
+        $ui.ResultBanner.Background = Get-TwBrush 'WarningBg'
+        $ui.ResultBanner.BorderBrush = Get-TwBrush 'WarningBorder'
+        $ui.ResultText.Text = Get-TwText 'plan.failed'
+        $ui.ResultText.Foreground = Get-TwBrush 'Warning'
+        $ui.ResultDetail.Text = ''
+        $ui.ResultDetail.Visibility = 'Collapsed'
+        $ui.BtnResultLog.Content = Get-TwText 'result.openLog'
+        $ui.BtnResultLog.Visibility = 'Visible'
+        $ui.ResultBanner.Visibility = 'Visible'
+        return
+    }
+    $total = [int]$Result.Total
+    $applied = [int]$Result.Applied
+    $failed = [int]$Result.Failed
+    if ($total -eq 0) {
+        $ui.ResultBanner.Background = Get-TwBrush 'SurfaceSelected'
+        $ui.ResultBanner.BorderBrush = Get-TwBrush 'Accent'
+        $ui.ResultText.Text = Get-TwText 'result.noChanges'
+        $ui.ResultText.Foreground = Get-TwBrush 'TextPrimary'
+        $ui.ResultDetail.Text = ''
+        $ui.ResultDetail.Visibility = 'Collapsed'
+        $ui.BtnResultLog.Visibility = 'Collapsed'
+        $ui.ResultBanner.Visibility = 'Visible'
+        return
+    }
+    $ui.ResultText.Text = (Get-TwText 'result.applied') -f $applied, $total
+    if ($failed -gt 0) {
+        $ui.ResultBanner.Background = Get-TwBrush 'WarningBg'
+        $ui.ResultBanner.BorderBrush = Get-TwBrush 'WarningBorder'
+        $ui.ResultText.Foreground = Get-TwBrush 'Warning'
+        $names = @($Result.FailedNames) -join ', '
+        $ui.ResultDetail.Text = (Get-TwText 'result.failed') -f $failed, $names
+        $ui.ResultDetail.Visibility = 'Visible'
+        $ui.BtnResultLog.Content = Get-TwText 'result.openLog'
+        $ui.BtnResultLog.Visibility = 'Visible'
+    } else {
+        $ui.ResultBanner.Background = Get-TwBrush 'SurfaceSelected'
+        $ui.ResultBanner.BorderBrush = Get-TwBrush 'Accent'
+        $ui.ResultText.Foreground = Get-TwBrush 'TextPrimary'
+        $ui.ResultDetail.Text = ''
+        $ui.ResultDetail.Visibility = 'Collapsed'
+        $ui.BtnResultLog.Visibility = 'Collapsed'
+    }
+    if ($ui.BtnResultExplorer -and $Result.PSObject.Properties['RestartNeed'] -and $Result.RestartNeed -eq 'Explorer' -and $applied -gt 0) {
+        $ui.BtnResultExplorer.Content = Get-TwText 'restart.explorerBtn'
+        $ui.BtnResultExplorer.IsEnabled = -not [bool]$script:Job
+        $ui.BtnResultExplorer.Visibility = 'Visible'
+    }
+    $ui.ResultBanner.Visibility = 'Visible'
+}
+
+function Invoke-TwApplyPending {
+    if (-not $script:IsAdmin -or $SelfTest -or $script:Job) { return $false }
+    if (-not $script:Pending -or $script:Pending.Count -eq 0) { return $false }
+    $effectiveExe = if ($script:PendingExe) { $script:PendingExe } else { [string]$script:TwSettings.powerThrottleExe }
+    $risky = @(Get-TwPendingRiskItems $script:Pending $script:TwCatalog $effectiveExe)
+    if ($risky.Count -gt 0) {
+        $dlg = New-TwRiskConfirmWindow $risky
+        if ($dlg.ShowDialog() -ne $true) { return $false }
+    }
+    $enIds = [Collections.Generic.List[string]]::new()
+    $disIds = [Collections.Generic.List[string]]::new()
+    foreach ($id in $script:Pending.Keys) {
+        if ($script:Pending[$id] -eq 'On') { $enIds.Add([string]$id) }
+        else { $disIds.Add([string]$id) }
+    }
+    $script:ActiveApplyMeta = $script:PendingMeta
+    $script:ActiveApplyExe = $script:PendingExe
+    $vars = @{
+        TwEnableIds = $enIds.ToArray()
+        TwDisableIds = $disIds.ToArray()
+        TwPendingExe = $(if ($script:ActiveApplyExe) { [string]$script:ActiveApplyExe } else { '' })
+    }
+    Start-TwJob (Get-TwText 'plan.confirm') 'Invoke-TwPendingPlan $TwEnableIds $TwDisableIds $TwPendingExe' $vars {
+        param($res)
+        $meta = $script:ActiveApplyMeta
+        $exe = $script:ActiveApplyExe
+        $script:ActiveApplyMeta = $null
+        $script:ActiveApplyExe = $null
+        Clear-TwPending
+        if (-not $res) {
+            Show-TwResultBanner $null
+            Update-TwState
+            return
+        }
+        if ($res.Success -and $exe) {
+            $script:TwSettings.powerThrottleExe = $exe
+            try { Save-TwSettings } catch { Write-TwLog ((Get-TwText 'settings.write') -f $_.Exception.Message) 'WARN' }
+        }
+        if ($res.Success -and $meta -and $meta.Kind -eq 'Preset') {
+            if ($meta.ContainsKey('Custom')) {
+                $script:TwSettings.customTweaks = @($meta.Custom)
+                Sync-TwCustomTweaks $script:TwCatalog
+            }
+            $modes = @($meta.Modes)
+            $primary = if ($modes.Count) { [string]$modes[0] } else { '' }
+            Save-TwPresetSettings -Primary $primary -Addons @($modes | Select-Object -Skip 1)
+            $script:PresetUiInit = $false
+        }
+        Show-TwResultBanner $res
+        if ($res.Applied -gt 0 -and $res.RestartNeed -in 'Reboot', 'Logoff') {
+            [void](Invoke-TwRestartPrompt $res.RestartNeed)
+        }
+        try {
+            $supportResult = [pscustomobject]@{
+                Success = $res.Success
+                Applied = [int]$res.EnabledApplied
+                Request = @{ Kind = $(if ($meta -and $meta.Kind) { $meta.Kind } else { 'Apply' }) }
+            }
+            Show-TwSupportReminder $supportResult
+        } catch { Write-TwLog (Get-TwText 'support.error') 'WARN' }
+        $shouldClose = $script:CloseAfterApply
+        $script:CloseAfterApply = $false
+        if ($shouldClose -and $res.Success) {
+            if ($win -and -not $script:WindowClosed) { $win.Close() }
+            return
+        }
+        Update-TwState
+    }
+    return $true
+}
+
+function Invoke-TwWindowClosing($EventArgs) {
+    if ($script:Job) {
+        $EventArgs.Cancel = $true
+        [void](Show-TwMessage (Get-TwText 'tools.closing'))
+        return
+    }
+    if (-not $SelfTest -and -not $MeasureStartup -and $script:Pending -and $script:Pending.Count -gt 0) {
+        $dlg = New-TwUnsavedWindow $script:Pending.Count
+        [void]$dlg.ShowDialog()
+        $choice = if ($dlg.Tag -and $dlg.Tag.Result) { [string]$dlg.Tag.Result } else { 'Cancel' }
+        if ($choice -eq 'Discard') {
+            $script:Pending.Clear()
+            $script:PendingMeta = $null
+            $script:PendingExe = $null
+            return
+        }
+        $EventArgs.Cancel = $true
+        if ($choice -eq 'Apply') {
+            $script:CloseAfterApply = $true
+            if (-not (Invoke-TwApplyPending)) { $script:CloseAfterApply = $false }
+        }
+    }
 }
 
 function Select-TwTweaks {
@@ -1177,7 +1549,6 @@ function Invoke-TwPresetApply([string[]]$PresetIds, $Selection, [switch]$SkipPro
     if (-not $script:IsAdmin) { [void](Show-TwMessage (Get-TwText 'admin.required')); return $false }
     if (-not $Selection -or $Selection.Conflicts.Count -gt 0) { return $false }
     $rawTweaks = @($Selection.Tweaks | Where-Object { $_ })
-    $mustPrompt = [bool](@($rawTweaks | Where-Object { $_.Appx -or $_.ConfirmOnly -or $_.Risk -eq 'Caution' }).Count -gt 0)
     $allowedTweaks = @($rawTweaks | Where-Object { -not ($_.ConfirmOnly -or $_.Appx -or $_.Risk -eq 'Security' -or $_.EnableOnly -or $_.NoPreset) })
     if ($Selection.PSObject.Properties['SkippedAdvanced'] -and (Test-TwBasicMode)) {
         $allowedTweaks = @($allowedTweaks | Where-Object { $_.Level -eq 'Basic' })
@@ -1189,7 +1560,6 @@ function Invoke-TwPresetApply([string[]]$PresetIds, $Selection, [switch]$SkipPro
         }
         return $false
     }
-    $names = @($Selection.Presets | ForEach-Object { Get-TwText $_.Name }) -join ' + '
     $todo = @($allowedTweaks | Where-Object { (Get-TwItemState $_.Id) -in 'Off', 'Partial' })
     $primary = if ($PresetIds.Count) { $PresetIds[0] } else { '' }
     $addons = @($PresetIds | Select-Object -Skip 1)
@@ -1199,14 +1569,13 @@ function Invoke-TwPresetApply([string[]]$PresetIds, $Selection, [switch]$SkipPro
         Show-TwPage $script:Page
         return $true
     }
-    $effectiveSkip = $SkipPrompt -and (-not $mustPrompt)
-    if (-not $effectiveSkip) {
-        $icon = if ($mustPrompt) { 'Warning' } else { 'Question' }
-        $msg = ((Get-TwText 'preset.applyAsk') -f $names, $todo.Count) + [Environment]::NewLine + (($todo | ForEach-Object { $_.Name }) -join ' · ')
-        if ((Show-TwMessage $msg 'YesNo' $icon) -ne 'Yes') { return $false }
-    }
+    foreach ($t in $todo) { $script:Pending[$t.Id] = 'On' }
     $skippedAdv = if ($Selection.PSObject.Properties['SkippedAdvanced']) { @($Selection.SkippedAdvanced) } else { @() }
-    Start-TwPreview @{ Kind = 'Preset'; Ids = @($todo.Id); Modes = @($PresetIds); Batch = $true; Experience = $script:TwSettings.experience; Skipped = $skippedAdv }
+    $meta = @{ Kind = 'Preset'; Modes = @($PresetIds); Skipped = $skippedAdv; HintKey = 'pending.checkHint' }
+    if ($PresetIds -contains 'custom' -and $script:TwSettings) { $meta['Custom'] = @($script:TwSettings.customTweaks) }
+    $script:PendingMeta = $meta
+    foreach ($t in $todo) { Update-TwTweakRowVisual $t.Id }
+    Update-TwApplyBar
     return $true
 }
 
@@ -2340,9 +2709,11 @@ function Show-TwRepair {
 
 function Show-TwPage([string]$Key) {
     $script:Page = $Key
+    $script:TweakRowControls = @{}
     $ui.ContentHost.Children.Clear()
     if ($ui.PageFooter) { $ui.PageFooter.Child = $null; $ui.PageFooter.Visibility = 'Collapsed' }
     $script:CleanFooterText = $null; $script:CleanFooterRun = $null
+    Update-TwApplyBar
     if (-not $script:State -and $Key -notin 'overview', 'presets', 'repair') {
         $ui.PageTitle.Text = Get-TwText 'tools.loading'
         $ui.PageHint.Text = ''
@@ -2377,6 +2748,9 @@ function Set-TwInterfaceLanguage {
     $ui.BannerText.Text = Get-TwText 'tools.readonly'
     $ui.DriftRestore.Content = Get-TwText 'drift.restore'
     Update-TwDriftBanner
+    Update-TwRestartBanner
+    Update-TwApplyBar
+    if ($script:LastApplyResult) { Show-TwResultBanner $script:LastApplyResult }
     $mode = if ($script:IsAdmin) { Get-TwText 'tools.admin' } else { Get-TwText 'tools.viewer' }
     $ui.SubTitle.Text = 'v' + $script:TwVersion + ' · ' + $mode
     $ui.NavList.Items.Clear()
@@ -2448,7 +2822,9 @@ function Initialize-TwLayout {
     else { $script:Workspace.Background = Get-TwBrush 'BgBase' }
     $script:ui = @{}
     foreach ($n in 'LanguageButton', 'BtnSupport', 'DiskLabel', 'LogTitle', 'SubTitle', 'DiskText', 'DiskBar', 'NavList', 'PageTitle', 'PageHint', 'SearchHint', 'SearchBox', 'BtnRefresh',
-                   'DriftBanner', 'DriftText', 'DriftRestore', 'Banner', 'BannerText', 'ContentScroll', 'ContentHost', 'PageFooter', 'StatusText', 'Progress', 'BtnCancelJob', 'BtnToggleLog', 'LogBox') {
+                   'DriftBanner', 'DriftText', 'DriftRestore', 'Banner', 'BannerText', 'RestartBanner', 'RestartText', 'BtnRestartNow', 'ResultBanner', 'ResultText', 'ResultDetail', 'BtnResultExplorer', 'BtnResultLog', 'BtnResultClose', 'ContentScroll', 'ContentHost',
+                   'ApplyBar', 'ApplyCountText', 'ApplyHintText', 'BtnApplyDetails', 'BtnApplyCancel', 'BtnApplyCommit', 'ApplyDetailsWrap', 'ApplyDetailsScroll', 'ApplyDetailsList',
+                   'PageFooter', 'StatusText', 'Progress', 'BtnCancelJob', 'BtnToggleLog', 'LogBox') {
         $ui[$n] = $script:Workspace.FindName($n)
         if (-not $ui[$n]) { throw "XAML: $n" }
     }
@@ -2554,6 +2930,8 @@ function Export-TwScreenshots([string]$OutputDir) {
     $prevExp = if ($hasExp) { $script:TwSettings.experience } else { $null }
     $prevCleanSize = $script:CleanSize
     $prevState = $script:State
+    $prevAdmin = $script:IsAdmin
+    $prevPendingRestart = $script:PendingRestart
     $levels = if ($hasExp) { @('basic', 'advanced') } else { @('default') }
     $count = 0
     try {
@@ -2621,6 +2999,38 @@ function Export-TwScreenshots([string]$OutputDir) {
                 $count++
                 $ui.SearchBox.Text = ''
 
+                # Stage 8 screenshot 1: 3 pending changes with expanded "What will change" list
+                $script:IsAdmin = $true
+                $script:Pending.Clear()
+                $privBasic = @($script:TwCatalog | Where-Object { $_.Cat -eq 'privacy' -and $_.Level -eq 'Basic' } | Select-Object -First 2)
+                $extraBasic = @($script:TwCatalog | Where-Object { $_.Cat -ne 'privacy' -and $_.Level -eq 'Basic' -and $_.Reboot -in 'Reboot', 'Logoff', 'Explorer' } | Select-Object -First 1)
+                if (-not $extraBasic.Count) { $extraBasic = @($script:TwCatalog | Where-Object { $_.Cat -ne 'privacy' -and $_.Level -eq 'Basic' } | Select-Object -First 1) }
+                foreach ($pt in @($privBasic + $extraBasic)) {
+                    $curSt = Get-TwItemState $pt.Id
+                    $script:Pending[$pt.Id] = if ($curSt -eq 'On') { 'Off' } else { 'On' }
+                }
+                $script:PendingMeta = @{ Kind = 'Recommended'; Skipped = @(); HintKey = 'pending.checkHint' }
+                $script:PendingExpanded = $true
+                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'privacy') { $ui.NavList.SelectedItem = $ni; break } }
+                Show-TwPage 'privacy'
+                Update-TwApplyBar
+                Save-TwElementPng $script:Workspace (Join-Path $sub 'pending-draft.png') 1240 800
+                $count++
+                Clear-TwPending
+                $script:IsAdmin = $false
+                Update-TwApplyBar
+
+                # Stage 8 screenshot 2: persistent "Restart required" banner
+                $script:PendingRestart = [pscustomobject]@{ Mode = 'Reboot'; BootTime = '' }
+                Update-TwRestartBanner
+                foreach ($ni in $ui.NavList.Items) { if ($ni.Tag -eq 'overview') { $ui.NavList.SelectedItem = $ni; break } }
+                Show-TwPage 'overview'
+                Save-TwElementPng $script:Workspace (Join-Path $sub 'restart-banner.png') 1240 800
+                $count++
+                $script:PendingRestart = $null
+                Update-TwRestartBanner
+                Hide-TwResultBanner
+
                 $previewRows = @(
                     [pscustomobject]@{ Id='priv.telemetry'; Type='Reg'; Path='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry'; Before='3'; After='0'; Reboot='Reboot' }
                     [pscustomobject]@{ Id='sec.fileext'; Type='Reg'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\HideFileExt'; Before='1'; After='0'; Reboot='Explorer' }
@@ -2643,6 +3053,11 @@ function Export-TwScreenshots([string]$OutputDir) {
             }
         }
     } finally {
+        $script:IsAdmin = $prevAdmin
+        $script:PendingRestart = $prevPendingRestart
+        Clear-TwPending
+        Update-TwRestartBanner
+        Hide-TwResultBanner
         $script:TwSettings.language = $prevLang
         if ($hasExp) { $script:TwSettings.experience = $prevExp }
         $script:CleanSize = $prevCleanSize
@@ -2800,14 +3215,21 @@ if ($SelfTest -and -not $MeasureStartup) {
 }
 
 function Invoke-TwRecommendedPrompt([string]$Category) {
+    if (-not $script:IsAdmin) { [void](Show-TwMessage (Get-TwText 'admin.required')); return }
     $isBasic = Test-TwBasicMode
     $rec = @($script:TwCatalog | Where-Object {
         $_.Rec -and (-not $isBasic -or $_.Level -eq 'Basic') -and (-not $Category -or $_.Cat -eq $Category) -and (Get-TwItemState $_.Id) -in 'Off', 'Partial'
     })
     if (-not $rec.Count) { [void](Show-TwMessage (Get-TwText 'rec.done')); return }
-    $msg = ((Get-TwText 'ask.batch') -f $rec.Count) + [Environment]::NewLine + ($rec.Name -join ' · ')
-    if ((Show-TwMessage $msg 'YesNo' 'Question') -ne 'Yes') { return }
-    Start-TwPreview @{ Kind = 'Recommended'; Ids = @($rec.Id); Batch = $true; Experience = $script:TwSettings.experience }
+    $skippedAdv = if ($isBasic) {
+        @($script:TwCatalog | Where-Object {
+            $_.Rec -and $_.Level -ne 'Basic' -and (-not $Category -or $_.Cat -eq $Category) -and (Get-TwItemState $_.Id) -in 'Off', 'Partial'
+        })
+    } else { @() }
+    foreach ($t in $rec) { $script:Pending[$t.Id] = 'On' }
+    $script:PendingMeta = @{ Kind = 'Recommended'; Skipped = $skippedAdv; HintKey = 'pending.checkHint' }
+    foreach ($t in $rec) { Update-TwTweakRowVisual $t.Id }
+    Update-TwApplyBar
 }
 
 function Set-TwLanguage([ValidateSet('ru','en','kk')][string]$Code) {
@@ -2823,6 +3245,7 @@ function Set-TwLanguage([ValidateSet('ru','en','kk')][string]$Code) {
     . (Join-Path $AppDir 'Cleanup.ps1')
     . (Join-Path $AppDir 'Mover.ps1')
     . (Join-Path $AppDir 'Repair.ps1')
+    if ($script:TwCatalog) { Sync-TwCatalogLanguage }
     $script:State = $null
     Set-TwInterfaceLanguage
     Show-TwPage $script:Page
@@ -2870,7 +3293,28 @@ function Connect-TwControls {
         if ($script:State.Drift.Count) { Start-TwPreview @{ Kind = 'Drift'; Ids = @($script:State.Drift); Batch = $true } }
     })
     $ui.BtnRefresh.Add_Click({ Update-TwState })
+    $ui.BtnApplyDetails.Add_Click({
+        $script:PendingExpanded = -not $script:PendingExpanded
+        Update-TwApplyBar
+    })
+    $ui.BtnApplyCancel.Add_Click({ Clear-TwPending })
+    $ui.BtnApplyCommit.Add_Click({ [void](Invoke-TwApplyPending) })
+    $ui.BtnRestartNow.Add_Click({
+        if ($script:PendingRestart -and $script:PendingRestart.Mode -in 'Reboot', 'Logoff') {
+            [void](Invoke-TwRestartPrompt $script:PendingRestart.Mode)
+        }
+    })
+    $ui.BtnResultExplorer.Add_Click({
+        if ($SelfTest -or $script:Job) { return }
+        Start-TwJob (Get-TwText 'explorer.restart') 'Restart-TwExplorer; $true' @{} {
+            if ($ui.BtnResultExplorer) { $ui.BtnResultExplorer.Visibility = 'Collapsed' }
+            if ($script:LastApplyResult) { $script:LastApplyResult.RestartNeed = 'None' }
+        }
+    })
+    $ui.BtnResultLog.Add_Click({ Set-TwLogExpanded $true })
+    $ui.BtnResultClose.Add_Click({ Hide-TwResultBanner })
     Enable-TwSmoothScroll $ui.ContentScroll
+    Enable-TwSmoothScroll $ui.ApplyDetailsScroll
 }
 
 # ------------------------------------------------------------ таймер: лог и задания
@@ -2909,9 +3353,7 @@ $onTick = {
 $timer.Add_Tick($onTick)
 
 $win.Dispatcher.Add_UnhandledException({ param($s, $e) Write-TwLog "UI: $($e.Exception.Message)" 'ERR'; $e.Handled = $true })
-$win.Add_Closing({ param($s, $e)
-    if ($script:Job) { $e.Cancel = $true; [void](Show-TwMessage (Get-TwText 'tools.closing')) }
-})
+$win.Add_Closing({ param($s, $e) Invoke-TwWindowClosing $e })
 if (-not $script:IsAdmin) { $ui.Banner.Visibility = 'Visible' }
 Set-TwLogExpanded (-not (Test-TwBasicMode))
 Set-TwInterfaceLanguage

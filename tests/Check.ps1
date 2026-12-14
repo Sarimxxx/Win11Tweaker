@@ -678,13 +678,16 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
         }
     }
 }
-# Verify GUI Invoke-TwPresetApply blocks app.junk and ignores -SkipPrompt on Caution/Appx/ConfirmOnly.
+# Verify GUI Invoke-TwPresetApply blocks app.junk, stages Caution tweaks into $script:Pending without starting a job, and flags Caution for risk confirmation.
 & {
+    . (Join-Path $app 'ToolsUI.ps1')
     $guiAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null)
     $fnAst = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-TwPresetApply' }, $true)
     if (-not $fnAst) { throw 'Missing Invoke-TwPresetApply' }
     . ([scriptblock]::Create($fnAst.Extent.Text))
     $script:IsAdmin = $true
+    $script:Pending = [ordered]@{}
+    $script:PendingMeta = $null
     $prompts = [Collections.Generic.List[string]]::new()
     $jobs = [Collections.Generic.List[string]]::new()
     function Show-TwMessage([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Information') {
@@ -695,11 +698,13 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
     function Start-TwJob([string]$Title) { $jobs.Add($Title) }
     function Save-TwPresetSettings {}
     function Show-TwPage([string]$Key) {}
+    function Update-TwTweakRowVisual([string]$Id) {}
+    function Update-TwApplyBar {}
 
     $junkItem = $script:TwCatalog | Where-Object { $_.Id -eq 'app.junk' } | Select-Object -First 1
     $fakeJunkSel = [pscustomobject]@{ Conflicts = @(); Presets = @((Get-TwPreset 'custom')); Tweaks = @($junkItem); AvailableCount = 1 }
     $appliedJunk = Invoke-TwPresetApply -PresetIds @('custom') -Selection $fakeJunkSel -SkipPrompt
-    if ($appliedJunk -or $jobs.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'OK|Warning|*app.junk*') {
+    if ($appliedJunk -or $jobs.Count -ne 0 -or $script:Pending.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'OK|Warning|*app.junk*') {
         throw "app.junk was not blocked in Invoke-TwPresetApply -SkipPrompt ($appliedJunk, jobs=$($jobs.Count), prompts=$prompts)"
     }
 
@@ -707,8 +712,9 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
     $cautionItem = $script:TwCatalog | Where-Object { $_.Id -eq 'perf.power' } | Select-Object -First 1
     $fakeCautionSel = [pscustomobject]@{ Conflicts = @(); Presets = @((Get-TwPreset 'custom')); Tweaks = @($cautionItem); AvailableCount = 1 }
     $appliedCaution = Invoke-TwPresetApply -PresetIds @('custom') -Selection $fakeCautionSel -SkipPrompt
-    if ($appliedCaution -or $jobs.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'YesNo|Warning*') {
-        throw "-SkipPrompt bypassed confirmation for Caution tweak ($appliedCaution, jobs=$($jobs.Count), prompts=$prompts)"
+    $riskList = @(Get-TwPendingRiskItems $script:Pending $script:TwCatalog '')
+    if (-not $appliedCaution -or $jobs.Count -ne 0 -or $prompts.Count -ne 0 -or $script:Pending['perf.power'] -ne 'On' -or $riskList.Count -ne 1 -or $riskList[0].Id -ne 'perf.power') {
+        throw "Caution preset staging or risk detection failed ($appliedCaution, jobs=$($jobs.Count), risk=$($riskList.Count))"
     }
 }
 $script:TwSettings.customTweaks = $savedCustom
@@ -1528,5 +1534,348 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     } finally {
         $script:TwSettings.language = $savedLang
         $script:TwSettings.experience = $savedExp
+    }
+}
+
+# Stage 8: Pending draft, single apply, risk confirm, restart aggregator/banner, close prompt, static checks
+& {
+    $savedLang = $script:TwSettings.language
+    $savedExp = $script:TwSettings.experience
+    $savedHistDir = $script:TwHistoryDir
+    $savedPendFile = $script:TwPendingRestartFile
+    $tmpHist = Join-Path $PSScriptRoot ('tw-stage8-' + [guid]::NewGuid().ToString('N'))
+    try {
+        # 1. Static AST checks: Start-TwPreview excluded from Toggle/Preset/Recommended, kept for RevertAll/Snapshot/Drift/ProfileImport; no auto Restart-TwExplorer in Invoke-TwTweakList
+        $guiPath = Join-Path $app 'Tweaker.ps1'
+        $guiAst = [System.Management.Automation.Language.Parser]::ParseFile($guiPath, [ref]$null, [ref]$null)
+        $toolsAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'ToolsUI.ps1'), [ref]$null, [ref]$null)
+        $coreAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Core.ps1'), [ref]$null, [ref]$null)
+
+        foreach ($fnName in 'Invoke-TwToggle', 'Invoke-TwPresetApply', 'Invoke-TwRecommendedPrompt') {
+            $fn = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+            if (-not $fn) { throw "Missing function $fnName" }
+            $previewCalls = @($fn.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Start-TwPreview' }, $true))
+            if ($previewCalls.Count -ne 0) { throw "Start-TwPreview must not be called from $fnName" }
+        }
+        $backupFn = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Show-TwBackup' }, $true)
+        $connectFn = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Connect-TwControls' }, $true)
+        $profileFn = $toolsAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Show-TwProfileDialog' }, $true)
+        if ($backupFn.Extent.Text -notmatch "Start-TwPreview.*RevertAll" -or $backupFn.Extent.Text -notmatch "Start-TwPreview.*Snapshot") {
+            throw 'RevertAll and Snapshot must keep Start-TwPreview'
+        }
+        if ($connectFn.Extent.Text -notmatch "Start-TwPreview.*Drift") { throw 'Drift restore must keep Start-TwPreview' }
+        if ($profileFn.Extent.Text -notmatch "Start-TwPreview") { throw 'Profile import must keep Start-TwPreview' }
+
+        $tweakListFn = $coreAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-TwTweakList' }, $true)
+        $autoExpCalls = @($tweakListFn.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Restart-TwExplorer' }, $true))
+        if ($autoExpCalls.Count -ne 0) { throw 'Invoke-TwTweakList must not call Restart-TwExplorer automatically' }
+
+        $guiRaw = [IO.File]::ReadAllText($guiPath)
+        if ($guiRaw -notmatch 'PendingRestart\s*=\s*\$pendingRestart') { throw 'Worker status must project PendingRestart' }
+
+        # 2. Load GUI draft/apply/closing functions from Tweaker.ps1 AST in isolated scope with mocks
+        & {
+            . (Join-Path $app 'ToolsUI.ps1')
+            foreach ($fnName in 'Get-TwPendingRestartNeed', 'Set-TwPendingChange', 'Clear-TwPending', 'Sync-TwPendingWithState',
+                                'Update-TwApplyBar', 'Invoke-TwToggle', 'Invoke-TwApplyPending', 'Invoke-TwPresetApply',
+                                'Invoke-TwRecommendedPrompt', 'Invoke-TwWindowClosing', 'Sync-TwCatalogLanguage') {
+                $fn = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+                if (-not $fn) { throw "Missing $fnName for Stage 8 test" }
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+
+            $counts = @{ Setters = 0; Dialogs = 0; RiskDialogs = 0; Jobs = 0; Preview = 0; ApplyCalls = 0 }
+            $logs = [Collections.Generic.List[string]]::new()
+            $mockStates = @{
+                'sec.fileext' = 'Off'
+                'perf.menudelay' = 'On'
+                'priv.telemetry' = 'Off'
+                'svc.diagtrack' = 'Off'
+                'app.junk' = 'Off'
+                'perf.power' = 'Off'
+                'game.powerthrottle' = 'Off'
+            }
+            $script:IsAdmin = $true
+            $SelfTest = $false
+            $MeasureStartup = $false
+            $script:Job = $null
+            $script:Pending = [ordered]@{}
+            $script:PendingExe = $null
+            $script:PendingMeta = $null
+            $script:PendingExpanded = $false
+            $script:CloseAfterApply = $false
+            $script:TweakRowControls = @{}
+            $script:TwSettings.powerThrottleExe = ''
+            $script:TwSettings.experience = 'advanced'
+            $script:TwSettings.language = 'ru'
+
+            # Mock lightweight UI objects for ApplyBar visibility checks
+            $script:ui = @{
+                ApplyBar = [pscustomobject]@{ Visibility = 'Collapsed' }
+                ApplyCountText = [pscustomobject]@{ Text = '' }
+                ApplyHintText = [pscustomobject]@{ Text = ''; Foreground = $null; Visibility = 'Collapsed' }
+                BtnApplyCancel = [pscustomobject]@{ Content = ''; IsEnabled = $true }
+                BtnApplyCommit = [pscustomobject]@{ Content = ''; IsEnabled = $true }
+                BtnApplyDetails = [pscustomobject]@{ Content = ''; IsEnabled = $true }
+                ApplyDetailsWrap = [pscustomobject]@{ Visibility = 'Collapsed' }
+                ApplyDetailsList = [pscustomobject]@{ Children = [Collections.ArrayList]::new() }
+            }
+
+            function Get-TwBrush([string]$Key) { $Key }
+            function Get-TwItemState([string]$Id) { if ($mockStates.ContainsKey($Id)) { return $mockStates[$Id] }; return 'Off' }
+            function Update-TwTweakRowVisual([string]$Id) {}
+            function Write-TwLog([string]$Message, [string]$Level = 'INFO') { $logs.Add("$Level|$Message") }
+            function Set-TwRegValue { $counts.Setters++; throw 'Setter called' }
+            function Set-TwSvcStart { $counts.Setters++; throw 'Setter called' }
+            function Set-TwTaskState { $counts.Setters++; throw 'Setter called' }
+            function Set-TwAppRegistration { $counts.Setters++; throw 'Setter called' }
+            function Show-TwMessage([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Information') { $counts.Dialogs++; return 'No' }
+            function Start-TwPreview { $counts.Preview++; throw 'Preview must not be called' }
+            function Save-TwPresetSettings {}
+            function Show-TwPage([string]$Key) { Update-TwApplyBar }
+            $riskDialogResult = @{ Value = $false }
+            function New-TwRiskConfirmWindow([object[]]$RiskItems) {
+                $counts.RiskDialogs++
+                $d = [pscustomobject]@{ Items = $RiskItems }
+                $d | Add-Member ScriptMethod ShowDialog { $riskDialogResult.Value }
+                return $d
+            }
+            $lastJobVars = @{ Vars = $null; Code = '' }
+            function Start-TwJob([string]$Title, [string]$Code, [hashtable]$Vars = @{}, [scriptblock]$OnDone = $null) {
+                $counts.Jobs++
+                $lastJobVars.Code = $Code
+                $lastJobVars.Vars = $Vars
+            }
+
+            # 2a. 3 clicks on different toggles -> 0 setters, 0 dialogs, 3 pending entries
+            Invoke-TwToggle ([pscustomobject]@{ Tag = 'sec.fileext'; IsChecked = $true })
+            Invoke-TwToggle ([pscustomobject]@{ Tag = 'perf.menudelay'; IsChecked = $false })
+            Invoke-TwToggle ([pscustomobject]@{ Tag = 'priv.telemetry'; IsChecked = $true })
+            if ($counts.Setters -ne 0 -or $counts.Dialogs -ne 0 -or $counts.Jobs -ne 0 -or $counts.Preview -ne 0 -or $script:Pending.Count -ne 3) {
+                throw "3 toggle clicks failed: setters=$($counts.Setters) dialogs=$($counts.Dialogs) pending=$($script:Pending.Count)"
+            }
+            if ($script:Pending['sec.fileext'] -ne 'On' -or $script:Pending['perf.menudelay'] -ne 'Off' -or $script:Pending['priv.telemetry'] -ne 'On') {
+                throw 'Pending target states mismatch'
+            }
+            if ($ui.ApplyBar.Visibility -ne 'Visible') { throw 'ApplyBar not visible for admin with pending changes' }
+
+            # 2b. Repeated click removes entry
+            Invoke-TwToggle ([pscustomobject]@{ Tag = 'sec.fileext'; IsChecked = $false })
+            if ($script:Pending.Count -ne 2 -or $script:Pending.Contains('sec.fileext')) {
+                throw 'Repeated click did not remove pending entry'
+            }
+
+            # 2c. Draft survives Show-TwPage, language switch, basic/advanced switch, and Update-TwState (NA removed with log)
+            Invoke-TwToggle ([pscustomobject]@{ Tag = 'svc.diagtrack'; IsChecked = $true })
+            Show-TwPage 'overview'
+            $script:TwSettings.language = 'en'
+            Sync-TwCatalogLanguage
+            $script:TwSettings.experience = 'basic'
+            Update-TwApplyBar
+            if ($script:Pending.Count -ne 3 -or -not $script:Pending.Contains('svc.diagtrack')) {
+                throw 'Pending draft lost across page/language/experience switch'
+            }
+            $mockStates['priv.telemetry'] = 'NA'
+            Sync-TwPendingWithState
+            if ($script:Pending.Count -ne 2 -or $script:Pending.Contains('priv.telemetry')) {
+                throw 'NA tweak was not removed by Sync-TwPendingWithState'
+            }
+            if (-not ($logs | Where-Object { $_ -like 'WARN|*' })) { throw 'NA tweak removal did not log warning' }
+
+            # 2d. ApplyBar hidden for non-admin
+            $script:IsAdmin = $false
+            Update-TwApplyBar
+            if ($ui.ApplyBar.Visibility -ne 'Collapsed') { throw 'ApplyBar visible for non-admin' }
+            $script:IsAdmin = $true
+            Update-TwApplyBar
+            if ($ui.ApplyBar.Visibility -ne 'Visible') { throw 'ApplyBar did not reappear for admin' }
+
+            # 2e. Safe Apply -> 0 risk dialogs, 1 Start-TwJob
+            $counts.RiskDialogs = 0; $counts.Jobs = 0
+            $started = Invoke-TwApplyPending
+            if (-not $started -or $counts.RiskDialogs -ne 0 -or $counts.Jobs -ne 1) {
+                throw "Safe apply failed: started=$started risk=$($counts.RiskDialogs) jobs=$($counts.Jobs)"
+            }
+            if ($lastJobVars.Vars.TwEnableIds -notcontains 'svc.diagtrack' -or $lastJobVars.Vars.TwDisableIds -notcontains 'perf.menudelay') {
+                throw 'Apply job vars missing enable/disable IDs'
+            }
+
+            # 2f. Risky draft -> exactly 1 risk dialog; Cancel blocks job, Confirm starts 1 job
+            Clear-TwPending
+            $script:Pending['app.junk'] = 'On'
+            $script:Pending['perf.power'] = 'On'
+            $script:Pending['game.powerthrottle'] = 'On'
+            $riskyItems = @(Get-TwPendingRiskItems $script:Pending $script:TwCatalog '')
+            if ($riskyItems.Count -ne 3) { throw "Expected 3 risky items, got $($riskyItems.Count)" }
+            $counts.RiskDialogs = 0; $counts.Jobs = 0
+            $riskDialogResult.Value = $false
+            $startedCancel = Invoke-TwApplyPending
+            if ($startedCancel -or $counts.RiskDialogs -ne 1 -or $counts.Jobs -ne 0) {
+                throw "Risk cancel failed: started=$startedCancel risk=$($counts.RiskDialogs) jobs=$($counts.Jobs)"
+            }
+            $counts.RiskDialogs = 0; $counts.Jobs = 0
+            $riskDialogResult.Value = $true
+            $startedOk = Invoke-TwApplyPending
+            if (-not $startedOk -or $counts.RiskDialogs -ne 1 -or $counts.Jobs -ne 1) {
+                throw "Risk confirm failed: started=$startedOk risk=$($counts.RiskDialogs) jobs=$($counts.Jobs)"
+            }
+
+            # 2g. Presets and Recommendations populate $script:Pending without preview or YesNo dialogs
+            Clear-TwPending
+            $mockStates['sec.fileext'] = 'Off'; $mockStates['priv.telemetry'] = 'Off'
+            $counts.Dialogs = 0; $counts.Jobs = 0; $counts.Preview = 0
+            $script:TwSettings.experience = 'basic'
+            $safeSel = Resolve-TwPresetSelection -PresetIds @('safe') -Catalog $script:TwCatalog -StateMap $mockStates -Experience 'basic'
+            $pOk = Invoke-TwPresetApply -PresetIds @('safe') -Selection $safeSel
+            if (-not $pOk -or $script:Pending.Count -eq 0 -or $counts.Dialogs -ne 0 -or $counts.Jobs -ne 0 -or $counts.Preview -ne 0) {
+                throw "Preset staging failed: ok=$pOk pending=$($script:Pending.Count) dialogs=$($counts.Dialogs)"
+            }
+            if (-not $script:PendingMeta -or $script:PendingMeta.HintKey -ne 'pending.checkHint') { throw 'Preset missing checkHint' }
+
+            Clear-TwPending
+            $counts.Dialogs = 0; $counts.Jobs = 0; $counts.Preview = 0
+            Invoke-TwRecommendedPrompt ''
+            if ($script:Pending.Count -eq 0 -or $counts.Dialogs -ne 0 -or $counts.Jobs -ne 0 -or $counts.Preview -ne 0) {
+                throw "Recommended staging failed: pending=$($script:Pending.Count) dialogs=$($counts.Dialogs)"
+            }
+
+            # 2h. Window closing with non-empty pending asks once (Cancel / Discard / Apply)
+            $unsavedChoice = @{ Value = 'Cancel'; Count = 0 }
+            function New-TwUnsavedWindow([int]$Count) {
+                $unsavedChoice.Count++
+                $d = [pscustomobject]@{ Tag = @{ Result = $unsavedChoice.Value } }
+                $d | Add-Member ScriptMethod ShowDialog { $true }
+                return $d
+            }
+            $evCancel = [pscustomobject]@{ Cancel = $false }
+            Invoke-TwWindowClosing $evCancel
+            if (-not $evCancel.Cancel -or $unsavedChoice.Count -ne 1 -or $script:Pending.Count -eq 0) {
+                throw 'Close Cancel failed'
+            }
+            $unsavedChoice.Value = 'Apply'; $unsavedChoice.Count = 0; $counts.Jobs = 0
+            $evApply = [pscustomobject]@{ Cancel = $false }
+            Invoke-TwWindowClosing $evApply
+            if (-not $evApply.Cancel -or $unsavedChoice.Count -ne 1 -or -not $script:CloseAfterApply -or $counts.Jobs -ne 1) {
+                throw 'Close Apply failed'
+            }
+            $script:CloseAfterApply = $false
+            $unsavedChoice.Value = 'Discard'; $unsavedChoice.Count = 0
+            $evDiscard = [pscustomobject]@{ Cancel = $false }
+            Invoke-TwWindowClosing $evDiscard
+            if ($evDiscard.Cancel -or $unsavedChoice.Count -ne 1 -or $script:Pending.Count -ne 0) {
+                throw 'Close Discard failed'
+            }
+            $unsavedChoice.Count = 0
+            $evEmpty = [pscustomobject]@{ Cancel = $false }
+            Invoke-TwWindowClosing $evEmpty
+            if ($evEmpty.Cancel -or $unsavedChoice.Count -ne 0) { throw 'Close with empty pending should not prompt' }
+        }
+
+        # 3. Invoke-TwPendingPlan: 1 Protect-TwBatch for N>1 or Appx, 0 for single non-Appx, 1 Invoke-TwTweakList per direction
+        & {
+            $planHits = @{ Batch = 0; EnCalls = 0; DisCalls = 0 }
+            function Get-TwChangePlan([object[]]$Tweaks, [bool]$Enable) {
+                foreach ($tw in $Tweaks) {
+                    $tp = if ($tw.Appx) { 'Appx' } else { 'Reg' }
+                    [pscustomobject]@{ Id = $tw.Id; Type = $tp; Path = 'Fixture'; Before = '0'; After = '1'; Reboot = $tw.Reboot }
+                }
+            }
+            function Protect-TwBatch { $planHits.Batch++ }
+            function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
+                if ($Enable) { $planHits.EnCalls++ } else { $planHits.DisCalls++ }
+                [pscustomobject]@{ Count = $Tweaks.Count; Completed = $Tweaks.Count; Failed = 0; FailedNames = @(); Reboot = $false; RestartNeed = 'Explorer' }
+            }
+            # Multi-tweak (2 enable + 1 disable) -> 1 Protect-TwBatch, 1 enable list, 1 disable list
+            $rMulti = Invoke-TwPendingPlan @('sec.fileext', 'priv.telemetry') @('perf.menudelay') ''
+            if ($planHits.Batch -ne 1 -or $planHits.EnCalls -ne 1 -or $planHits.DisCalls -ne 1 -or $rMulti.Total -ne 3 -or $rMulti.Applied -ne 3) {
+                throw "Invoke-TwPendingPlan multi failed: batch=$($planHits.Batch) en=$($planHits.EnCalls) dis=$($planHits.DisCalls)"
+            }
+            # Single non-Appx -> 0 Protect-TwBatch
+            $planHits.Batch = 0; $planHits.EnCalls = 0; $planHits.DisCalls = 0
+            $rSingle = Invoke-TwPendingPlan @('sec.fileext') @() ''
+            if ($planHits.Batch -ne 0 -or $planHits.EnCalls -ne 1 -or $planHits.DisCalls -ne 0) {
+                throw "Invoke-TwPendingPlan single non-Appx failed: batch=$($planHits.Batch)"
+            }
+            # Single Appx -> 1 Protect-TwBatch
+            $planHits.Batch = 0
+            $null = Invoke-TwPendingPlan @('app.junk') @() ''
+            if ($planHits.Batch -ne 1) { throw 'Invoke-TwPendingPlan single Appx must call Protect-TwBatch' }
+        }
+
+        # 4. Restart aggregator (Reboot > Logoff > Explorer > None) + Invoke-TwTweakList no auto Explorer restart
+        & {
+            if ((Merge-TwRestartNeed @('None')) -ne 'None') { throw 'Merge None' }
+            if ((Merge-TwRestartNeed @('None', 'Explorer')) -ne 'Explorer') { throw 'Merge Explorer' }
+            if ((Merge-TwRestartNeed @('Explorer', 'Logoff')) -ne 'Logoff') { throw 'Merge Logoff' }
+            if ((Merge-TwRestartNeed @('Explorer', 'Logoff', 'Reboot')) -ne 'Reboot') { throw 'Merge Reboot' }
+
+            function Write-TwLog {}
+            function Send-TwProgress {}
+            function Update-TwApplied {}
+            function Invoke-TwTweak { $true }
+            function Restart-TwExplorer { throw 'Auto Restart-TwExplorer forbidden' }
+
+            $tExp = [pscustomobject]@{ Id = 'f.exp'; Name = 'Exp'; Reboot = 'Explorer'; Risk = 'Explorer' }
+            $tLog = [pscustomobject]@{ Id = 'f.log'; Name = 'Log'; Reboot = 'Logoff'; Risk = 'Safe' }
+            $tReb = [pscustomobject]@{ Id = 'f.reb'; Name = 'Reb'; Reboot = 'Reboot'; Risk = 'Safe' }
+            $r1 = Invoke-TwTweakList @($tExp) $true
+            $r2 = Invoke-TwTweakList @($tExp, $tLog) $true
+            $r3 = Invoke-TwTweakList @($tExp, $tLog, $tReb) $true
+            if ($r1.RestartNeed -ne 'Explorer' -or $r2.RestartNeed -ne 'Logoff' -or $r3.RestartNeed -ne 'Reboot') {
+                throw "Invoke-TwTweakList RestartNeed mismatch: $($r1.RestartNeed), $($r2.RestartNeed), $($r3.RestartNeed)"
+            }
+        }
+
+        # 5. Invoke-TwRestartPrompt & pending-restart.json cleared on new LastBootUpTime (isolated temp dir)
+        & {
+            . (Join-Path $app 'ToolsUI.ps1')
+            [void][IO.Directory]::CreateDirectory($tmpHist)
+            $script:TwHistoryDir = $tmpHist
+            $script:TwPendingRestartFile = Join-Path $tmpHist 'pending-restart.json'
+            $SelfTest = $false
+            $bootMock = @{ Value = '2026-12-14T10:00:00.0000000Z' }
+            $restartCalls = [Collections.Generic.List[string]]::new()
+            $dlgChoice = @{ Now = $false }
+            function Get-TwLastBootTime { return $bootMock.Value }
+            function Invoke-TwRestart([string]$Mode = 'Reboot') { $restartCalls.Add($Mode) }
+            function Update-TwRestartBanner {}
+            function New-TwRestartWindow([string]$Mode = 'Reboot') {
+                $d = [pscustomobject]@{ Mode = $Mode }
+                $d | Add-Member ScriptMethod ShowDialog { $dlgChoice.Now }
+                return $d
+            }
+
+            # Choose Later -> 0 Invoke-TwRestart calls, file written
+            $dlgChoice.Now = $false
+            $resLater = Invoke-TwRestartPrompt 'Reboot'
+            if ($resLater -ne 'Later' -or $restartCalls.Count -ne 0 -or -not (Test-Path -LiteralPath $script:TwPendingRestartFile)) {
+                throw "Restart Later failed: res=$resLater calls=$($restartCalls.Count)"
+            }
+            $savedPr = Get-TwPendingRestart
+            if (-not $savedPr -or $savedPr.Mode -ne 'Reboot') { throw 'Get-TwPendingRestart did not return saved Reboot on same boot' }
+
+            # Simulate real reboot (new LastBootUpTime) -> auto-cleared!
+            $bootMock.Value = '2026-12-14T12:30:00.0000000Z'
+            $afterBoot = Get-TwPendingRestart
+            if ($null -ne $afterBoot -or (Test-Path -LiteralPath $script:TwPendingRestartFile)) {
+                throw 'pending-restart.json was not cleared after new LastBootUpTime'
+            }
+
+            # Choose Now -> Invoke-TwRestart called once
+            $dlgChoice.Now = $true
+            $resNow = Invoke-TwRestartPrompt 'Reboot'
+            $resLogoff = Invoke-TwRestartPrompt 'Logoff'
+            if ($resNow -ne 'Now' -or $resLogoff -ne 'Now' -or ($restartCalls -join ',') -ne 'Reboot,Logoff') {
+                throw "Restart Now failed: $($restartCalls -join ',')"
+            }
+        }
+
+        'PASS Stage 8: pending draft, zero setters on toggle, persistence, single apply, risk confirm, restart aggregator, pending-restart.json, close prompt, static checks'
+    } finally {
+        $script:TwSettings.language = $savedLang
+        $script:TwSettings.experience = $savedExp
+        $script:TwHistoryDir = $savedHistDir
+        $script:TwPendingRestartFile = $savedPendFile
+        if (Test-Path -LiteralPath $tmpHist) { Remove-Item -LiteralPath $tmpHist -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
