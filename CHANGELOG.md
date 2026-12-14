@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Detect Windows edition, architecture, build and hardware once per session. Show them in Overview and include them in JSON status.
+- Add build limits, OS, impact, restart requirements, tags and localized explanations for all 84 tweaks. Validate metadata in Guard before use.
+- Filter unsupported settings on Windows 10 and 11. Use Windows 10 variants for Start, Aero Shake, recent files, bundled apps and Phone Link. Include the two recorded Windows 10 app selections in batch rollback.
+- Load WPF controls after the first frame and build pages on demand. Run status discovery in the background with one package, task and service query per refresh.
+- Log startup timings and add a read-only startup measurement. Test build eligibility on simulated 19045, 22631 and 26100 systems.
+
 ## v1.0.0
 
 First public release.

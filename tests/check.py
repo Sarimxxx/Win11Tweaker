@@ -10,7 +10,7 @@ FILES = [
     ".gitattributes", ".gitignore", "README.md", "Start.bat", "LICENSE",
     "CHANGELOG.md", ".github/ISSUE_TEMPLATE/bug_report.md",
     "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
-    "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
+    "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
 ]
 parser = argparse.ArgumentParser()

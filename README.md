@@ -1,12 +1,12 @@
 # Win11 Tweaker
 
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![PowerShell](https://img.shields.io/badge/Windows_PowerShell-5.1-23568B)
 ![WPF](https://img.shields.io/badge/UI-WPF-5753A3)
 ![Languages](https://img.shields.io/badge/languages-EN_%7C_RU-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
 
-Inspect Windows 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. Version 1.0.0 includes 84 tweaks, 13 cleanup categories and 12 relocation options. Availability depends on your PC.
+Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. Version 1.0.0 includes 84 tweaks, 13 cleanup categories and 12 relocation options. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
@@ -18,7 +18,7 @@ Inspect Windows 11 settings, review recommendations and change individual option
 
 ## Requirements
 
-- A Windows 11 desktop with Windows PowerShell 5.1 and WPF. The original target was Windows 11 25H2. Features and policy support vary by build and edition.
+- Windows 10 (target build 19045) or Windows 11 with Windows PowerShell 5.1 and WPF. See the [Windows 10 catalog matrix](docs/Windows10.md). Features and policy support vary by build and edition.
 - Administrator rights to change system settings. Start in read-only mode to inspect a PC without requesting elevation.
 - A second fixed NTFS drive for relocation. O&O ShutUp10++ is optional.
 - No extra PowerShell modules for the app. Development checks use Python and CI installs PSScriptAnalyzer separately.
@@ -76,6 +76,7 @@ Use Windows PowerShell 5.1 from the project folder. Run a single read-only mode 
 
 ```powershell
 & .\app\Tweaker.ps1 -Language en -SelfTest
+& .\app\Tweaker.ps1 -SelfTest -MeasureStartup
 & .\app\Tweaker.ps1 -Status -Json | ConvertFrom-Json
 ```
 
@@ -91,6 +92,8 @@ The following examples **change the PC**. Run only the command you intend in an 
 & .\app\Tweaker.ps1 -Move dxcache
 ```
 
+The optional startup test renders a hidden, disabled WPF window and reads real system state. It prints elapsed milliseconds for the loading view, control layout and first status refresh, then closes automatically. Times start inside the script and exclude process creation. Normal GUI sessions record the same timings in the local log. JSON status now includes system and hardware information. Review it before sharing.
+
 Pass multiple IDs as one quoted comma-separated string. `-Log` specifies a log file for changes. Use `-TargetDrive` with a drive letter for a one-run override. Cleanup and `-Oosu` require interactive confirmation. Package removals are GUI-only. The app does not download software, send its own telemetry or update itself. Other applications and Windows services have their own network behavior.
 
 ## Anti-cheat safety
@@ -100,7 +103,7 @@ Guard checks catalog entries for protected registry settings, services and tasks
 ## Rollback
 
 1. Use a switch again to restore its defined default. A default can differ from your previous custom value.
-2. **Revert all** skips protected or excluded items including Defender, power, hibernation, Game Mode, GPU scheduling and apps. Batch changes require a restore point and backup. If either fails, inspect the log before retrying.
+2. **Revert all** skips protected or excluded items including Defender, power, hibernation, Game Mode, GPU scheduling and most apps. On Windows 10, it re-registers locally retained packages recorded by `app.junk` and `app.phonelink`. Batch changes require a restore point and backup. If either fails, inspect the log before retrying.
 3. Check the timestamped backup directory. Review individual `.reg` files before importing them. Service, task and state snapshots are references. You can also open Windows System Restore from the backup page.
 4. Restore relocated folders on their own page. For removed apps, use the same switch to register a retained local package. If Windows removed that package, reinstall via Microsoft Store. This does not restore personal app data.
 5. Export your existing O&O settings in O&O before import. Use that export to restore them separately.
@@ -113,7 +116,7 @@ Guard checks catalog entries for protected registry settings, services and tasks
 
 ## FAQ
 
-**Why does a setting show N/A?** The app could not find the relevant software, hardware support or local state. Refresh after installing or updating a component.
+**Why does a setting show N/A?** The Windows build may be unsupported, or the app could not find the relevant software, hardware support or local state. Refresh after installing or updating a component.
 
 **Where is O&O?** It is optional. The app checks the standard installation folder and `tools/OOSU10.exe`. See the [official O&O website](https://www.oo-software.com/shutup10). No installer or vendor executable is bundled. Inspect the supplied configuration before importing.
 

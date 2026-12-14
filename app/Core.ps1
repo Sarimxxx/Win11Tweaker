@@ -11,6 +11,7 @@ $script:TwCache    = @{}
 $script:D          = '<del>'
 . (Join-Path $PSScriptRoot 'Lang.ps1')
 . (Join-Path $PSScriptRoot 'Settings.ps1')
+. (Join-Path $PSScriptRoot 'System.ps1')
 $script:TwOosuConfig = Join-Path $script:TwRoot 'config\ooshutup10-claude.cfg'
 $script:TwOosuSite = 'https://www.oo-software.com/shutup10'
 
@@ -129,7 +130,32 @@ function Test-TwRegMatch($Spec, $Expected) {
 }
 
 # ----------------------------------------------------------- службы
+function Get-TwServiceSnapshot([string[]]$Names) {
+    $map = @{}
+    foreach ($svc in Get-Service -Name $Names -ErrorAction SilentlyContinue) {
+        $mode = [string]$svc.StartType
+        if ($mode -eq 'Automatic' -and (Get-TwRegValue "HKLM:\SYSTEM\CurrentControlSet\Services\$($svc.Name)" 'DelayedAutostart') -eq 1) {
+            $mode = 'AutoDelayed'
+        }
+        if ($mode) { $map[$svc.Name] = $mode }
+    }
+    # Older .NET versions may omit StartType. Fall back to the same read used by backup.
+    foreach ($name in $Names) {
+        if (-not $map.ContainsKey($name)) { $map[$name] = Get-TwSvcStart $name }
+    }
+    return $map
+}
+
+function Initialize-TwStateCache {
+    $script:TwCache = @{}
+    $names = @('FACEIT') + @(foreach ($item in $script:TwCatalog) {
+        foreach ($entry in $item.Svc) { $entry.N }
+    })
+    $script:TwCache.Services = Get-TwServiceSnapshot $names
+}
+
 function Get-TwSvcStart([string]$Name) {
+    if ($script:TwCache.Services -and $script:TwCache.Services.ContainsKey($Name)) { return $script:TwCache.Services[$Name] }
     $p = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
     $s = Get-TwRegValue $p 'Start'
     if ($s -is [string]) { return 'Absent' }
@@ -155,9 +181,14 @@ function Set-TwSvcStart([string]$Name, [string]$Mode) {
 
 # ----------------------------------------------------------- задачи
 function Get-TwTaskMap {
-    if (-not $script:TwCache.Tasks) {
+    if ($null -eq $script:TwCache.Tasks) {
         $m = @{}
-        Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $m[$_.TaskPath + $_.TaskName] = [string]$_.State }
+        $root = New-Object System.Collections.Generic.List[object]
+        foreach ($task in Get-ScheduledTask -ErrorAction SilentlyContinue) {
+            $m[$task.TaskPath + $task.TaskName] = [string]$task.State
+            if ($task.TaskPath -eq '\') { $root.Add($task) }
+        }
+        $script:TwCache.RootTasks = $root
         $script:TwCache.Tasks = $m
     }
     return $script:TwCache.Tasks
@@ -187,17 +218,27 @@ function Set-TwTaskState([string]$Full, [bool]$Enable) {
 }
 
 # ----------------------------------------------------------- Appx
+function Get-TwAppxPackages {
+    if (-not $script:TwCache.ContainsKey('Packages')) {
+        $script:TwCache.Packages = @(Get-AppxPackage -ErrorAction SilentlyContinue)
+    }
+    $script:TwCache.Packages
+}
+
 function Get-TwAppxNames {
-    if (-not $script:TwCache.Appx) {
+    if ($null -eq $script:TwCache.Appx) {
         $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-        $pk = Get-AppxPackage -ErrorAction SilentlyContinue
+        $pk = Get-TwAppxPackages
         foreach ($p in $pk) { [void]$set.Add($p.Name) }
         $script:TwCache.Appx = $set
     }
     return $script:TwCache.Appx
 }
 
-function Test-TwAppxPresent([string]$Name) { (Get-TwAppxNames) -contains $Name }
+function Test-TwAppxPresent([string]$Name) {
+    if ($null -eq $script:TwCache.Appx) { $null = Get-TwAppxNames }
+    return $script:TwCache.Appx.Contains($Name)
+}
 
 # Keep provisioned packages and other accounts intact. Only unregister a package
 # if a local, provisioned copy is available for registration on rollback.
@@ -245,12 +286,18 @@ function Set-TwAppRegistration($Item, [bool]$Remove) {
             Write-TwJson $record $saved
         } else { continue }
         $script:TwCache.Appx = $null
+        $script:TwCache.Remove('Packages')
         Write-TwLog $name 'OK'
     }
 }
 
 function Test-TwAvailable($Item) {
     try {
+        if ($Item.Os) {
+            $system = Get-TwSystemInfo -PlatformOnly
+            if ($system.Os -notin 'Win10', 'Win11' -or ($Item.Os -ne 'Any' -and $Item.Os -ne $system.Os) -or
+                $system.Build -lt $Item.MinBuild -or $system.Build -gt $Item.MaxBuild) { return $false }
+        }
         if ($Item.Available -and -not (& $Item.Available)) { return $false }
         if ($Item.Appx) {
             foreach ($name in $Item.Appx) { if (Test-TwAppxPresent $name) { return $true } }
@@ -295,7 +342,7 @@ function Invoke-TwTweak($t, [bool]$Enable) {
         $issues = @(Test-TwCatalog @($t))
         if ($issues.Count) { throw ($issues -join ', ') }
         if (-not $Enable -and $t.EnableOnly) { throw (Get-TwText 'guard.enableOnly') }
-        if (-not (Test-TwAvailable $t)) { Write-TwLog (Get-TwText 'state.na') 'WARN'; return $true }
+        if (-not (Test-TwAvailable $t)) { Write-TwLog (Get-TwText 'state.na') 'WARN'; return $null }
         foreach ($r in @($t.Reg)) {
             if (-not $r) { continue }
             $v = if ($Enable) { $r.On } else { $r.Off }
@@ -322,17 +369,25 @@ function Restart-TwExplorer {
 }
 
 function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
-    $explorer = $false; $reboot = $false; $fail = 0; $i = 0
+    $notifyExplorer = $false; $explorer = $false; $reboot = $false; $logoff = $false; $fail = 0; $i = 0
     foreach ($t in $Tweaks) {
         $i++; Send-TwProgress ([int](100 * $i / [math]::Max(1, $Tweaks.Count))) $t.Name
-        if (Invoke-TwTweak $t $Enable) {
-            if ($t.Restart -eq 'Explorer') { $explorer = $true }
-            if ($t.Restart -eq 'Reboot') { $reboot = $true }
+        $result = Invoke-TwTweak $t $Enable
+        if ($null -eq $result) { continue }
+        if ($result) {
+            if ($t.Reboot -eq 'Logoff') { $logoff = $true }
+            # Metadata alone must not introduce new automatic Explorer restarts.
+            if ($t.Reboot -eq 'Explorer') {
+                if ($t.Risk -eq 'Explorer') { $explorer = $true } else { $notifyExplorer = $true }
+            }
+            if ($t.Reboot -eq 'Reboot') { $reboot = $true }
         } else { $fail++ }
     }
     $script:TwCache = @{}
     if ($explorer) { Restart-TwExplorer }
+    elseif ($notifyExplorer) { Write-TwLog (Get-TwText 'explorer.required') 'WARN' }
     if ($reboot) { Write-TwLog (Get-TwText 'reboot.required') 'WARN' }
+    elseif ($logoff) { Write-TwLog (Get-TwText 'logoff.required') 'WARN' }
     Write-TwLog ((Get-TwText 'action.result') -f $Tweaks.Count, $fail) $(if ($fail) { 'WARN' } else { 'OK' })
     return [pscustomobject]@{ Count = $Tweaks.Count; Failed = $fail; Reboot = $reboot }
 }
@@ -381,6 +436,15 @@ function Test-TwCatalog([object[]]$Catalog) {
     $errors = @(); $ids = @{}
     foreach ($t in $Catalog) {
         if (-not $t.Id -or -not $t.Name -or -not $t.Cat) { $errors += (Get-TwText 'item.invalid') -f $t.Id; continue }
+        if ($t.MinBuild -isnot [int] -or $t.MaxBuild -isnot [int] -or $t.MinBuild -lt 1 -or $t.MaxBuild -lt $t.MinBuild -or
+            $t.Os -isnot [string] -or $t.Impact -isnot [string] -or $t.Reboot -isnot [string] -or
+            $t.Os -cnotin 'Any', 'Win10', 'Win11' -or $t.Reboot -cnotin 'None', 'Explorer', 'Logoff', 'Reboot' -or
+            $t.Impact -cnotin 'FPS', 'Latency', 'Responsiveness', 'Privacy', 'Cleanliness', 'Battery', 'Comfort' -or
+            $t.Why -isnot [string] -or [string]::IsNullOrWhiteSpace($t.Why) -or $t.Why -match '[\r\n]' -or
+            $t.Tags -isnot [array] -or -not $t.Tags.Count -or
+            @($t.Tags | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count) {
+            $errors += (Get-TwText 'item.invalid') -f $t.Id
+        }
         if ($ids.ContainsKey($t.Id)) { $errors += (Get-TwText 'item.duplicate') -f $t.Id }
         $ids[$t.Id] = 1
         foreach ($r in @($t.Reg)) {
@@ -414,6 +478,13 @@ function Protect-TwBatch([object[]]$Catalog, [switch]$RestoreDone, [switch]$Back
     if (-not $BackupDone -and -not (New-TwBackup $Catalog)) { throw (Get-TwText 'batch.cancel') }
 }
 
+function Get-TwDefenderStatus {
+    if (-not $script:TwCache.ContainsKey('Defender')) {
+        $script:TwCache.Defender = Get-MpComputerStatus -ErrorAction Stop
+    }
+    return $script:TwCache.Defender
+}
+
 function Get-TwGuardStatus {
     $list = New-Object System.Collections.Generic.List[object]
     $add = { param($n, $ok, $d) $list.Add([pscustomobject]@{ Name = $n; Ok = $ok; Detail = $d }) }
@@ -431,7 +502,7 @@ function Get-TwGuardStatus {
     $dep = $os.DataExecutionPrevention_SupportPolicy
     $depOk = ($dep -in 1, 2, 3)
     & $add 'DEP' $depOk $(switch ($dep) { 0 { 'AlwaysOff' } 1 { 'AlwaysOn' } 2 { 'OptIn' } 3 { 'OptOut' } default { '?' } })
-    $rtp = $null; try { $rtp = (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch {}
+    $rtp = $null; try { $rtp = (Get-TwDefenderStatus).RealTimeProtectionEnabled } catch {}
     & $add (Get-TwText 'guard.defender') $rtp $(if ($null -eq $rtp) { 'N/A' } elseif ($rtp) { Get-TwText 'enabled' } else { Get-TwText 'disabled' })
     $fa = Get-TwSvcStart 'FACEIT'
     & $add 'FACEIT Anti-Cheat' ($fa -ne 'Absent') $(if ($fa -ne 'Absent') { Get-TwText 'installed' } else { Get-TwText 'missing' })
@@ -521,7 +592,8 @@ function Get-TwStartupItems {
                 Approved = $f.Approved; Enabled = (Test-TwApprovedEnabled $f.Approved $_.Name) })
         }
     }
-    Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object {
+    $null = Get-TwTaskMap
+    $script:TwCache.RootTasks | Where-Object {
         @($_.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -gt 0
     } | ForEach-Object {
         $exe = (@($_.Actions) | Select-Object -First 1).Execute

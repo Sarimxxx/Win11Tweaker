@@ -31,9 +31,10 @@ function Set-TwDataPaths([string]$Root) {
     $script:TwBackupDir = Join-Path $Root 'backups'
 }
 
-function Initialize-TwSettings([switch]$Writable) {
+function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     $fallback = Join-Path $env:LOCALAPPDATA 'Win11Tweaker'
-    $script:TwVolumes = @(Get-TwTargetVolumes)
+    $script:TwVolumes = @()
+    if (-not $DeferVolumes) { $script:TwVolumes = @(Get-TwTargetVolumes) }
     $script:TwSettings = [ordered]@{
         language = Get-TwDefaultLanguage (Get-UICulture).Name
         targetDrive = Get-TwTargetDrive $script:TwVolumes ''
@@ -51,7 +52,9 @@ function Initialize-TwSettings([switch]$Writable) {
             if ($saved.language -is [string] -and $saved.language -in 'ru', 'en') {
                 $script:TwSettings.language = $saved.language.ToLowerInvariant()
             }
-            $script:TwSettings.targetDrive = Get-TwTargetDrive $script:TwVolumes $saved.targetDrive
+            if ($DeferVolumes -and $saved.targetDrive -match '^[A-Z]:$') {
+                $script:TwSettings.targetDrive = $saved.targetDrive
+            } else { $script:TwSettings.targetDrive = Get-TwTargetDrive $script:TwVolumes $saved.targetDrive }
             # Never use a relative traversal, UNC path or arbitrary absolute path from a downloaded config.
             if ($saved.logDir -is [string] -and $saved.logDir -match '^logs(?:[\\/]([a-z0-9_-]+))*$') {
                 $script:TwSettings.logDir = $saved.logDir

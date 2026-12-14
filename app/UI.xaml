@@ -110,8 +110,8 @@
       <Setter Property="Foreground" Value="#E7E9EE"/>
       <Setter Property="BorderBrush" Value="#2A3242"/>
     </Style>
-  </Window.Resources>
-
+    <!-- Keep the layout deferred until the main window has painted the localized status. -->
+    <DataTemplate x:Key="Workspace">
   <Grid>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="232"/>
@@ -206,4 +206,8 @@
       </Border>
     </Grid>
   </Grid>
+    </DataTemplate>
+  </Window.Resources>
+  <TextBlock x:Name="Loading" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"
+             Foreground="{StaticResource Muted}"/>
 </Window>
