@@ -2,6 +2,9 @@
 # Keep the same keys and format placeholders in each language.
 $script:TwStrings = @{
     ru = @{
+        'window.title' = 'Win11 Tweaker'
+        'move.acl' = 'Перенос остановлен. Не удалось подтвердить безопасные права доступа к {0}.'
+        'clean.unsafe' = 'Очистка пропустила небезопасный путь {0}.'
         'tools.layoutTime' = 'Интерфейс построен за {0} мс'
         'ui.startrecs.title10' = 'Скрыть недавние документы и часто используемые программы в меню «Пуск»'
         'ask.revert10' = 'Вернуть стандартные значения и восстановить приложения из списков Windows 10 и «Ваш телефон», удалённые этой программой? Защита и остальные исключения сохранятся. Сначала будут созданы точка восстановления и резервная копия.'
@@ -201,8 +204,6 @@ $script:TwStrings = @{
         'clean.wer.name' = 'Отчёты об ошибках Windows'
         'clean.winold.desc' = 'Запускает очистку Windows.old. Вернуться к прежней сборке после удаления нельзя.'
         'clean.winold.name' = 'Предыдущая версия Windows'
-        'clean.wintemp.desc' = 'Файлы в системной папке Temp старше суток.'
-        'clean.wintemp.name' = 'Временные файлы Windows'
         'cli.details' = 'Подробности'
         'cli.drive' = 'Диск назначения недоступен — {0}'
         'cli.error' = 'Ошибка'
@@ -510,6 +511,9 @@ $script:TwStrings = @{
         'unready' = 'Не готово'
     }
     en = @{
+        'window.title' = 'Win11 Tweaker'
+        'move.acl' = 'Move stopped. Could not verify safe permissions for {0}.'
+        'clean.unsafe' = 'Cleanup skipped an unsafe path {0}.'
         'tools.layoutTime' = 'Interface built in {0} ms'
         'ui.startrecs.title10' = 'Hide recent documents and frequently used programs in Start'
         'ask.revert10' = 'Restore defaults and re-register bundled Windows 10 apps and Your Phone removed by this tool? Protection and other exceptions stay unchanged. A restore point and backup will be created first.'
@@ -709,8 +713,6 @@ $script:TwStrings = @{
         'clean.wer.name' = 'Windows error reports'
         'clean.winold.desc' = 'Runs Disk Cleanup for Windows.old. Removing it prevents returning to the previous build.'
         'clean.winold.name' = 'Previous Windows installation'
-        'clean.wintemp.desc' = 'Files older than a day in the Windows Temp folder.'
-        'clean.wintemp.name' = 'Windows temporary files'
         'cli.details' = 'Details'
         'cli.drive' = 'Target drive unavailable — {0}'
         'cli.error' = 'Error'

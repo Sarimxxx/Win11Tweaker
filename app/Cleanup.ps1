@@ -23,47 +23,119 @@ function Get-TwFilesSafe([string]$Dir, [string[]]$Exclude = @()) {
     $stack.Push($Dir)
     while ($stack.Count) {
         $d = $stack.Pop()
-        try { $entries = (New-Object IO.DirectoryInfo $d).GetFileSystemInfos() } catch { continue }
+        try {
+            if (-not (Test-TwPlainFolder $d)) { Write-TwLog ((Get-TwText 'clean.unsafe') -f $d) 'WARN'; continue }
+            $entries = [IO.DirectoryInfo]::new($d).GetFileSystemInfos()
+        } catch { Write-TwLog $_.Exception.Message 'WARN'; continue }
         foreach ($e in $entries) {
-            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                Write-TwLog ((Get-TwText 'clean.unsafe') -f $e.FullName) 'WARN'
+                continue
+            }
             if ($Exclude -contains $e.FullName) { continue }
             if ($e -is [IO.DirectoryInfo]) { $stack.Push($e.FullName) } else { $e }
         }
     }
 }
 
-function Get-TwDirsSafe([string]$Dir, [string[]]$Exclude = @()) {
-    if (-not (Test-Path -LiteralPath $Dir)) { return }
-    $stack = New-Object System.Collections.Generic.Stack[string]
-    $stack.Push($Dir)
-    while ($stack.Count) {
-        $d = $stack.Pop()
-        try { $subs = (New-Object IO.DirectoryInfo $d).GetDirectories() } catch { continue }
-        foreach ($s in $subs) {
-            if ($s.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($Exclude -contains $s.FullName) { continue }
-            $s; $stack.Push($s.FullName)
+# Use a checked handle for deletion. A second path lookup after validation would reopen the race.
+function Initialize-TwCleanupFile {
+    if ('TwCleanupFile' -as [type]) { return }
+    Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class TwCleanupFile {
+    const uint ListDirectory = 1, ReadAttributes = 0x80, DeleteAccess = 0x10000, OpenExisting = 3;
+    const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
+    const int FileDispositionInfo = 4;
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInfo {
+        public FileAttributes Attributes;
+        public uint CreateLow, CreateHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int value, uint size);
+
+    static FileInfo Inspect(SafeFileHandle handle) {
+        if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        FileInfo info;
+        if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return info;
+    }
+
+    public static long Remove(string root, string path, long olderThan) {
+        string prefix = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+        string file = Path.GetFullPath(path);
+        if (prefix.Length <= 3) return -1;
+        if (!file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return -1;
+        if (file.IndexOf(':', 2) >= 0) return -1;
+        // Open each component from the volume down without following links or sharing
+        // write/delete access. Hold the entire chain until the leaf handle is closed.
+        var parents = new Stack<SafeFileHandle>();
+        try {
+            for (int i = file.IndexOf('\\', 3); i >= 0; i = file.IndexOf('\\', i + 1)) {
+                var dir = CreateFile(file.Substring(0, i), ReadAttributes | ListDirectory, FileShare.Read, IntPtr.Zero,
+                                     OpenExisting, OpenReparsePoint | BackupSemantics, IntPtr.Zero);
+                parents.Push(dir);
+                var flags = Inspect(dir).Attributes;
+                if ((flags & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory) return -1;
+            }
+            using (var leaf = CreateFile(file, ReadAttributes | DeleteAccess, FileShare.Read, IntPtr.Zero,
+                                         OpenExisting, OpenReparsePoint, IntPtr.Zero)) {
+                var info = Inspect(leaf);
+                if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.ReadOnly)) != 0) return -1;
+                if (info.Links != 1) return -1;
+                if ((((long)info.WriteHigh << 32) | info.WriteLow) >= olderThan) return 0;
+                int remove = 1;
+                if (!SetFileInformationByHandle(leaf, FileDispositionInfo, ref remove, sizeof(int)))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                return ((long)info.SizeHigh << 32) | info.SizeLow;
+            }
+        } finally {
+            while (parents.Count != 0) parents.Pop().Dispose();
         }
     }
 }
+'@
+}
+
+function Test-TwCleanupRoot([string]$Path) {
+    if (-not (Test-TwPlainFolder $Path)) { return $false }
+    $root = [IO.Path]::GetFullPath($Path).TrimEnd('\') + '\'
+    $shared = [IO.Path]::GetFullPath("$env:SystemRoot\Temp") + '\'
+    return ($root.Length -gt 3 -and -not $root.StartsWith($shared, [StringComparison]::OrdinalIgnoreCase))
+}
 
 function Remove-TwFiles([string]$Path, [int]$MinAgeHours = 0, [string[]]$Exclude = @()) {
-    if (-not (Test-TwPlainFolder $Path)) { return [int64]0 }
-    $cut = (Get-Date).AddHours(-$MinAgeHours)
+    if (-not (Test-TwCleanupRoot $Path)) {
+        if (Test-Path -LiteralPath $Path) { Write-TwLog ((Get-TwText 'clean.unsafe') -f $Path) 'WARN' }
+        return [int64]0
+    }
+    Initialize-TwCleanupFile
+    $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $cut = [int64]::MaxValue
+    if ($MinAgeHours -gt 0) { $cut = [DateTime]::UtcNow.AddHours(-$MinAgeHours).ToFileTimeUtc() }
     $freed = [int64]0
-    foreach ($f in (Get-TwFilesSafe $Path $Exclude)) {
-        if ($MinAgeHours -gt 0 -and $f.LastWriteTime -ge $cut) { continue }
-        $len = $f.Length
+    foreach ($f in (Get-TwFilesSafe $root $Exclude)) {
         try {
-            if ($f.Attributes -band [IO.FileAttributes]::ReadOnly) { continue }
-            $f.Delete(); $freed += $len
-        } catch { Write-TwLog $_.Exception.Message 'WARN' }
+            if ($f.LastWriteTimeUtc.ToFileTimeUtc() -ge $cut) { continue }
+            $removed = [TwCleanupFile]::Remove($root, $f.FullName, $cut)
+            if ($removed -lt 0) { Write-TwLog ((Get-TwText 'clean.unsafe') -f $f.FullName) 'WARN'; continue }
+            $freed += $removed
+        } catch { Write-TwLog "$($f.FullName) - $($_.Exception.GetBaseException().Message)" 'WARN' }
     }
-    $dirs = @(Get-TwDirsSafe $Path $Exclude) | Sort-Object { $_.FullName.Length } -Descending
-    foreach ($d in $dirs) {
-        if ($MinAgeHours -gt 0 -and $d.LastWriteTime -ge $cut) { continue }
-        try { [IO.Directory]::Delete($d.FullName, $false) } catch [IO.IOException] { continue } catch { Write-TwLog $_.Exception.Message 'WARN' }
-    }
+    # Leave empty directories in place. No recursive deletion of a user-writable tree.
     return $freed
 }
 
@@ -86,14 +158,9 @@ $script:TwTempExclude = @($script:TwRoot, $script:TwDataRoot)
 $script:TwCleanup = @(
     @{ Id = 'temp'; Rec = $true; Name = (Get-TwText 'clean.temp.name')
        Desc = (Get-TwText 'clean.temp.desc')
-       Available = { Test-TwPlainFolder $env:TEMP }
+       Available = { Test-TwCleanupRoot $env:TEMP }
        Size = { Get-TwDirBytes $env:TEMP $script:TwTempExclude 1 }
        Run  = { Remove-TwFiles $env:TEMP 24 $script:TwTempExclude } }
-
-    @{ Id = 'wintemp'; Rec = $true; Name = (Get-TwText 'clean.wintemp.name')
-       Desc = (Get-TwText 'clean.wintemp.desc')
-       Size = { Get-TwDirBytes "$env:SystemRoot\Temp" @() 1 }
-       Run  = { Remove-TwFiles "$env:SystemRoot\Temp" 24 } }
 
     @{ Id = 'do'; Rec = $true; Name = (Get-TwText 'clean.do.name')
        Desc = (Get-TwText 'clean.do.desc')

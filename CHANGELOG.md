@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Protect the relocation hierarchy with explicit NTFS permissions. Copy security with robocopy, compare DACLs down to individual files and refuse broad write grants before creating a junction.
+- Remove the shared Windows Temp cleanup option. Check paths and delete by verified file handle while holding parent directories open. Leave empty folders in place.
+- Paint the main WPF window before loading translations, the catalog, page resources or Steam detection. Read packages and scheduled tasks alongside the protection checks.
+- Exercise NTFS permissions, rollback, junctions and stale cleanup entries in isolated test folders.
+
 - Detect Windows edition, architecture, build and hardware once per session. Show them in Overview and include them in JSON status.
 - Add build limits, OS, impact, restart requirements, tags and localized explanations for all 84 tweaks. Validate metadata in Guard before use.
 - Filter unsupported settings on Windows 10 and 11. Use Windows 10 variants for Start, Aero Shake, recent files, bundled apps and Phone Link. Include the two recorded Windows 10 app selections in batch rollback.

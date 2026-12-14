@@ -6,7 +6,7 @@
 ![Languages](https://img.shields.io/badge/languages-EN_%7C_RU-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
 
-Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. Version 1.0.0 includes 84 tweaks, 13 cleanup categories and 12 relocation options. Availability depends on your PC.
+Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 84 tweaks, 12 cleanup categories and 12 relocation options. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
@@ -62,11 +62,17 @@ The first run uses Russian for Russian and Kazakh UI cultures and English otherw
 
 The app stores `language`, `targetDrive` and `logDir` in `config/settings.json`. It uses `logs/` and `backups/` beside the launcher when writable. Otherwise it uses `%LOCALAPPDATA%\Win11Tweaker`. Keep the data folder, including `config/moves.json`, until you have restored any moved folders. Avoid sharing these files. The read-only checks do not create them.
 
+### File cleanup
+
+Use Disk Cleanup (cleanmgr) or Storage Sense for the shared Windows Temp directory. File cleanup checks the root, parents and file before deletion. It skips links, read-only files, files with multiple hard links and paths that cannot be verified. Empty folders remain in place.
+
 ### Moving folders
 
 The initial target is the fixed, non-system NTFS volume with the most free space. Choose another eligible volume in **Move folders**. If there is none, the page explains why moving is unavailable. A folder must be on the system drive. Close applications first and back up personal projects separately.
 
-The app checks for more than the folder size plus 10% of free space. It copies to the target's `Relocated` folder, verifies file counts and bytes, then switches the original path to a junction. These checks do not compare file contents byte for byte. To undo, select the moved item and choose **Restore selected**. If an operation stops, keep both copies and any `.tw-bak` directory until you have checked them. Do not delete a junction target manually.
+The app checks for more than the folder size plus 10% of free space. It copies to the target's `Relocated` folder, verifies file counts, bytes and NTFS access rules, then switches the original path to a junction. These checks do not compare file contents byte for byte. To undo, select the moved item and choose **Restore selected**. If an operation stops, keep both copies and any `.tw-bak` directory until you have checked them. Do not delete a junction target manually.
+
+The relocation root blocks inherited permissions. SYSTEM and Administrators have full control and the current user has Modify. The two Program Files parents grant Users only Read and Execute. The app stops if an existing parent has unexpected permissions, or if a file or folder would grant broad write access. It does not automatically rewrite an old relocation tree. An unverified copy can be retained for manual inspection even when the original path has been restored.
 
 The Store and npm options change defaults for future installs or downloads. Use the game launcher to move installed games.
 
@@ -92,7 +98,7 @@ The following examples **change the PC**. Run only the command you intend in an 
 & .\app\Tweaker.ps1 -Move dxcache
 ```
 
-The optional startup test renders a hidden, disabled WPF window and reads real system state. It prints elapsed milliseconds for the loading view, control layout and first status refresh, then closes automatically. Times start inside the script and exclude process creation. Normal GUI sessions record the same timings in the local log. JSON status now includes system and hardware information. Review it before sharing.
+The optional startup test renders a hidden, disabled WPF window and reads real system state. It prints elapsed milliseconds for the first frame of the main window, control layout and first status refresh, then closes automatically. Times start inside the script and exclude process creation. Normal GUI sessions record the same timings in the local log. JSON status now includes system and hardware information. Review it before sharing.
 
 Pass multiple IDs as one quoted comma-separated string. `-Log` specifies a log file for changes. Use `-TargetDrive` with a drive letter for a one-run override. Cleanup and `-Oosu` require interactive confirmation. Package removals are GUI-only. The app does not download software, send its own telemetry or update itself. Other applications and Windows services have their own network behavior.
 
@@ -128,7 +134,7 @@ Open a [bug report](.github/ISSUE_TEMPLATE/bug_report.md) with the Windows build
 
 ## Contributing
 
-Keep Windows PowerShell 5.1 compatibility, the Guard checks, explicit rollback behavior and matching English and Russian translations. Save PowerShell scripts as UTF-8 with BOM and CRLF. Before submitting changes, run `python -I -B tests/check.py`, `& .\tests\Check.ps1` and `& .\app\Tweaker.ps1 -SelfTest`. Test system changes only on a disposable Windows installation.
+Keep Windows PowerShell 5.1 compatibility, the Guard checks, explicit rollback behavior and matching English and Russian translations. Save PowerShell scripts as UTF-8 with BOM and CRLF. Before submitting changes, run `python -I -B tests/check.py`, `& .\tests\Check.ps1` and `& .\app\Tweaker.ps1 -SelfTest`. The file safety tests create disposable directories and a junction under `tests` on a local NTFS drive. Test system changes only on a disposable Windows installation.
 
 ## По-русски
 

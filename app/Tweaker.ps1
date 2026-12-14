@@ -15,17 +15,48 @@ param(
 $script:StartupWatch = [Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference = 'Continue'
 $AppDir = $PSScriptRoot
+$changes = [bool]($Apply -or $Revert -or $Cleanup -or $Move -or $Oosu -or $RestorePoint -or $Backup)
+$readOnly = [bool]($Status -or $SelfTest -or $Json -or $MeasureStartup)
+$startGui = -not $args.Count -and -not $changes -and
+    ((-not $readOnly) -or ($MeasureStartup -and $SelfTest -and -not $Status -and -not $Json))
+
+# Paint the actual main window before loading any catalogs, translations or discovery code.
+if ($startGui) {
+    $null = [Reflection.Assembly]::Load('PresentationFramework, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+    $win = [Windows.Window]::new()
+    $win.Width = 1240; $win.Height = 800; $win.WindowStartupLocation = 'CenterScreen'
+    $win.Background = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(14, 16, 20))
+    if ($MeasureStartup) {
+        $win.IsEnabled = $false; $win.Opacity = 0; $win.ShowActivated = $false; $win.ShowInTaskbar = $false
+    }
+    $mark = [Windows.Shapes.Path]::new()
+    $mark.HorizontalAlignment = 'Center'; $mark.VerticalAlignment = 'Center'
+    $mark.Fill = [Windows.Media.Brushes]::CornflowerBlue
+    $mark.Data = [Windows.Media.Geometry]::Parse('F1 M0,4 H48 V7 H0 Z M0,20 H48 V23 H0 Z M0,36 H48 V39 H0 Z M9,0 H16 V11 H9 Z M32,16 H39 V27 H32 Z M19,32 H26 V43 H19 Z')
+    $win.Content = $mark
+    # Return to this script scope after the first frame. Jobs and handlers must outlive that event.
+    $frame = [Windows.Threading.DispatcherFrame]::new()
+    $win.Add_Closed({ $script:WindowClosed = $true; $frame.Continue = $false })
+    $win.Add_ContentRendered({
+        if ($null -eq $script:RenderedMs) {
+            $script:RenderedMs = $script:StartupWatch.ElapsedMilliseconds
+            $frame.Continue = $false
+        }
+    })
+    $win.Show()
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+    if ($script:WindowClosed) { return }
+}
 try { . (Join-Path $AppDir 'Core.ps1') } catch {
+    if ($startGui) { $win.Close() }
     Write-Error ("Core.ps1: {0} [{1}]" -f $_.Exception.Message, $ExecutionContext.SessionState.LanguageMode)
     exit 1
 }
-$changes = [bool]($Apply -or $Revert -or $Cleanup -or $Move -or $Oosu -or $RestorePoint -or $Backup)
-$readOnly = [bool]($Status -or $SelfTest -or $Json -or $MeasureStartup)
-$startGui = $MeasureStartup -or (-not $readOnly -and -not $changes)
 $script:IsAdmin = Test-TwAdmin
 try {
     Initialize-TwSettings -DeferVolumes:($startGui -and -not $TargetDrive) -Writable:(-not $args.Count -and -not $readOnly -and (-not $changes -or $script:IsAdmin))
     if ($Language) { $script:TwSettings.language = $Language.ToLowerInvariant() }
+    if ($startGui) { $win.Title = Get-TwText 'window.title' }
     if ($args.Count) { throw ((Get-TwText 'cli.unknown') -f ($args -join ', ')) }
     if ($TargetDrive) {
         $selected = $TargetDrive.Substring(0, 1).ToUpperInvariant() + ':'
@@ -41,6 +72,7 @@ try {
     . (Join-Path $AppDir 'Cleanup.ps1')
     . (Join-Path $AppDir 'Mover.ps1')
 } catch {
+    if ($startGui) { $win.Close() }
     if (-not ($readOnly -or $changes -or $args.Count)) {
         Add-Type -AssemblyName PresentationFramework
         [void][Windows.MessageBox]::Show($_.Exception.Message, 'Win11 Tweaker', 'OK', 'Error')
@@ -272,12 +304,34 @@ if ($issues.Count) { throw ($issues -join ', ') }
 }
 
 $script:StatusCode = @'
-Initialize-TwStateCache
-$volumes = @(Get-TwTargetVolumes)
+$tw = @{}
+# Load Appx and task providers concurrently with the read-only protection checks.
+$reader = [powershell]::Create()
+try {
+    $null = $reader.AddScript({
+        param($directory)
+        . (Join-Path $directory 'Core.ps1')
+        $null = Get-TwAppxNames
+        $null = Get-TwTaskMap
+        $script:TwCache
+    }).AddArgument($TwAppDir)
+    $pending = $reader.BeginInvoke()
+    Initialize-TwStateCache
+    $volumes = @(Get-TwTargetVolumes)
+    foreach ($item in $script:TwCatalog) {
+        if ($item.EnableOnly) { $tw[$item.Id] = Get-TwTweakState $item }
+    }
+    $inventory = $reader.EndInvoke($pending)[0]
+    foreach ($key in 'Appx', 'Packages', 'Tasks', 'RootTasks') {
+        if ($inventory -and $inventory.ContainsKey($key)) { $script:TwCache[$key] = $inventory[$key] }
+    }
+} finally { $reader.Dispose() }
 $target = Get-TwTargetDrive $volumes $script:TwSettings.targetDrive
 # Do not mutate the UI session from this runspace.
 $script:TwSettings = [ordered]@{ language = $TwSessionSettings.language; targetDrive = $target; logDir = $TwSessionSettings.logDir }
-$tw = @{}; foreach ($t in $script:TwCatalog) { $tw[$t.Id] = Get-TwTweakState $t }
+foreach ($t in $script:TwCatalog) {
+    if (-not $tw.ContainsKey($t.Id)) { $tw[$t.Id] = Get-TwTweakState $t }
+}
 $mv = @{}; foreach ($m in $script:TwMoves) { $mv[$m.Id] = Get-TwMoveState $m }
 $vol = [IO.DriveInfo]::new($env:SystemDrive)
 # Do not send script blocks tied to the worker runspace back to WPF.
@@ -739,12 +793,16 @@ function Set-TwInterfaceLanguage {
     Set-TwBusy $false
 }
 
-# Overlap read-only discovery with XAML parsing and the first layout pass.
-if ($startGui) { Update-TwState }
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+if ($startGui) {
+    Write-TwLog ((Get-TwText 'tools.renderTime') -f $script:RenderedMs)
+    Update-TwState
+} else {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+    $win = [Windows.Window]::new()
+}
 $xaml = Get-Content -LiteralPath (Join-Path $AppDir 'UI.xaml') -Raw -Encoding UTF8
-$win = [Windows.Markup.XamlReader]::Parse($xaml)
-$win.FindName('Loading').Text = Get-TwText 'tools.loading'
+$win.Resources = [Windows.Markup.XamlReader]::Parse($xaml)
+$win.Style = $win.FindResource('MainWindow')
 
 function Initialize-TwLayout {
     $win.Content = $win.FindResource('Workspace').LoadContent()
@@ -874,7 +932,6 @@ $timer.Add_Tick({
         try { $out = $j.PS.EndInvoke($j.Handle); if ($out.Count) { $res = $out[$out.Count - 1] } } catch { Write-TwLog ((Get-TwText 'tools.job') -f $j.Title, $_.Exception.Message) 'ERR' }
         foreach ($er in $j.PS.Streams.Error) { Write-TwLog "[$($j.Title)] $er" 'ERR' }
         $j.PS.Dispose(); $j.RS.Dispose()
-        if ($script:LayoutFailure) { $win.Close(); return }
         Set-TwBusy $false
         if ($j.OnDone) { try { & $j.OnDone $res } catch { Write-TwLog "UI: $($_.Exception.Message)" 'ERR' } }
     }
@@ -884,35 +941,21 @@ $win.Dispatcher.Add_UnhandledException({ param($s, $e) Write-TwLog "UI: $($e.Exc
 $win.Add_Closing({ param($s, $e)
     if ($script:Job) { $e.Cancel = $true; [void](Show-TwMessage (Get-TwText 'tools.closing')) }
 })
-$win.Add_ContentRendered({
-    if ($null -ne $script:RenderedMs) { return }
-    $script:RenderedMs = $script:StartupWatch.ElapsedMilliseconds
-    Write-TwLog ((Get-TwText 'tools.renderTime') -f $script:RenderedMs)
-    try {
-        Initialize-TwLayout
-        Connect-TwControls
-        if (-not $script:IsAdmin) { $ui.Banner.Visibility = 'Visible' }
-        Set-TwInterfaceLanguage
-        Write-TwLog ((Get-TwText 'tools.start') -f $(if ($script:IsAdmin) { Get-TwText 'tools.admin' } else { Get-TwText 'tools.viewer' }))
-        Set-TwBusy $true (Get-TwText 'tools.loading')
-        $win.UpdateLayout()
-        $script:LayoutMs = $script:StartupWatch.ElapsedMilliseconds
-        Write-TwLog ((Get-TwText 'tools.layoutTime') -f $script:LayoutMs)
-    } catch {
-        $script:LayoutFailure = $_
-    }
-    $timer.Start()
-})
-if ($MeasureStartup) {
-    $win.IsEnabled = $false
-    $win.Opacity = 0
-    $win.ShowActivated = $false
-    $win.ShowInTaskbar = $false
+Initialize-TwLayout
+Connect-TwControls
+if (-not $script:IsAdmin) { $ui.Banner.Visibility = 'Visible' }
+Set-TwInterfaceLanguage
+Write-TwLog ((Get-TwText 'tools.start') -f $(if ($script:IsAdmin) { Get-TwText 'tools.admin' } else { Get-TwText 'tools.viewer' }))
+Set-TwBusy $true (Get-TwText 'tools.loading')
+$win.UpdateLayout()
+$script:LayoutMs = $script:StartupWatch.ElapsedMilliseconds
+Write-TwLog ((Get-TwText 'tools.layoutTime') -f $script:LayoutMs)
+$timer.Start()
+if (-not $script:WindowClosed) {
+    $frame = [Windows.Threading.DispatcherFrame]::new()
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
 }
-
-[void]$win.ShowDialog()
 $timer.Stop()
-if ($script:LayoutFailure) { throw $script:LayoutFailure }
 if ($MeasureStartup) {
     if (-not $script:State -or $script:StartupWatch.IsRunning -or $script:State.Tweaks.Count -ne $script:TwCatalog.Count) { throw 'Startup test failed' }
     "ContentRendered $script:RenderedMs ms"
@@ -922,6 +965,12 @@ if ($MeasureStartup) {
 }
 }
 catch {
+    if ($script:Job) {
+        $script:Job.PS.Dispose()
+        $script:Job.RS.Dispose()
+        $script:Job = $null
+    }
+    if ($win -and -not $script:WindowClosed) { $win.Close() }
     if ($SelfTest) {
         Write-Error ("{0} · {1} [{2}]" -f (Get-TwText 'cli.error'), $_.Exception.Message, $_.ScriptStackTrace) -ErrorAction Continue
         exit 1

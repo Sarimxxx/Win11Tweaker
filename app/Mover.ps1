@@ -117,7 +117,111 @@ function Set-TwMoveSetting($m, [bool]$Restore) {
     if ($Restore) { Save-TwMoveManifest $m.Id '' '' $false }
 }
 
-function Get-TwTreeStats([string]$Path) {
+# Stable SIDs work on every locale. Never adopt a pre-existing writable relocation tree.
+function New-TwRelocationAcl([switch]$ProgramFiles) {
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $grants = [ordered]@{ 'S-1-5-18' = 'FullControl'; 'S-1-5-32-544' = 'FullControl' }
+    if ($ProgramFiles) { $grants['S-1-5-32-545'] = 'ReadAndExecute' }
+    else {
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        if (-not $grants.Contains($user)) { $grants[$user] = 'Modify' }
+    }
+    foreach ($sid in $grants.Keys) {
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), $grants[$sid],
+            'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    return $acl
+}
+
+function Initialize-TwMoveParent([string]$Root, [string]$Destination, [switch]$VerifyOnly) {
+    $prefix = $Root + '\'
+    if (-not $Destination.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFullPath($Destination) -ne $Destination -or
+        [IO.Path]::GetFileName($Root) -ne 'Relocated') { throw (Get-TwText 'move.invalid') }
+    $parts = $Destination.Substring($prefix.Length).Split('\')
+    $programFolders = @('Program Files', 'Program Files (x86)')
+    foreach ($base in $env:ProgramFiles, [Environment]::GetFolderPath('ProgramFilesX86'), $env:ProgramW6432) {
+        if ($base) { $programFolders += [IO.Path]::GetFileName($base) }
+    }
+    $trusted = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $path = $Root
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        if ($i) { $path = Join-Path $path $parts[$i - 1] }
+        $expected = New-TwRelocationAcl -ProgramFiles:($i -gt 0 -and $parts[0] -in $programFolders)
+        if (-not $VerifyOnly -and -not (Test-Path -LiteralPath $path)) {
+            # Supply the protected DACL at creation, before writing any data.
+            [void][IO.Directory]::CreateDirectory($path, $expected)
+        }
+        if (-not (Test-TwPlainFolder $path)) { throw (Get-TwText 'move.invalid') }
+        $actual = [IO.Directory]::GetAccessControl($path, 'Access, Owner')
+        if ($actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or
+            -not $actual.AreAccessRulesProtected -or
+            $actual.GetSecurityDescriptorSddlForm('Access') -cne $expected.GetSecurityDescriptorSddlForm('Access')) {
+            throw ((Get-TwText 'move.acl') -f $path)
+        }
+    }
+}
+
+function Get-TwMoveAcl([IO.FileSystemInfo]$Entry) {
+    $Entry.Refresh()
+    if (-not $Entry.Exists -or ($Entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw (Get-TwText 'move.invalid')
+    }
+    $acl = $Entry.GetAccessControl('Access')
+    $protected = $acl.AreAccessRulesProtected
+    $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    if (-not $sd.DiscretionaryAcl.Count) { throw ((Get-TwText 'move.acl') -f $Entry.FullName) }
+    # Modify includes read bits. Test only write/delete/ownership/DACL and generic write/all.
+    $unsafe = [int][Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership' -bor 0x50000000
+    $rules = [string[]]::new($sd.DiscretionaryAcl.Count)
+    $index = 0; $block = 0; $last = $null
+    foreach ($ace in $sd.DiscretionaryAcl) {
+        if ($ace.AceType -notin 'AccessAllowed', 'AccessDenied' -or
+            ($ace.AceType -eq 'AccessAllowed' -and ($ace.AccessMask -band $unsafe) -and
+             $ace.SecurityIdentifier.Value -in 'S-1-5-32-545', 'S-1-5-11', 'S-1-1-0', 'S-1-5-32-546', 'S-1-5-7')) {
+            throw ((Get-TwText 'move.acl') -f $Entry.FullName)
+        }
+        # Windows may reorder adjacent allows. Never sort an allow across a deny.
+        if ($ace.AceType -ne $last) { $block++; $last = $ace.AceType }
+        $ace.AceFlags = [int]$ace.AceFlags -band (-bnot [int][Security.AccessControl.AceFlags]::Inherited)
+        $rules[$index++] = "$block/$last/$($ace.SecurityIdentifier.Value)/$($ace.AccessMask)/$([int]$ace.AceFlags)"
+    }
+    [array]::Sort($rules, [StringComparer]::Ordinal)
+    $sd.SetFlags('DiscretionaryAclPresent, DiscretionaryAclProtected, SelfRelative')
+    $bytes = [byte[]]::new($sd.BinaryLength)
+    $sd.GetBinaryForm($bytes, 0)
+    $acl.SetSecurityDescriptorBinaryForm($bytes, 'Access')
+    return @{ Acl = $acl; Protected = $protected; Rules = $rules -join '|' }
+}
+
+function Assert-TwCopyAcl([string]$From, [string]$To, [switch]$Sync) {
+    if (-not (Test-TwPlainFolder $From) -or -not (Test-TwPlainFolder $To)) { throw (Get-TwText 'move.invalid') }
+    $pending = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()
+    $pending.Push([IO.DirectoryInfo]::new($To))
+    while ($pending.Count) {
+        $item = $pending.Pop()
+        $original = $From + $item.FullName.Substring($To.Length)
+        $folder = $item -is [IO.DirectoryInfo]
+        $source = if ($folder) { [IO.DirectoryInfo]::new($original) } else { [IO.FileInfo]::new($original) }
+        $expected = Get-TwMoveAcl $source
+        $actual = Get-TwMoveAcl $item
+        $protect = $item.FullName -eq $To -or $expected.Protected
+        if ($actual.Rules -cne $expected.Rules -or ($protect -and -not $actual.Protected)) {
+            if (-not $Sync) { throw ((Get-TwText 'move.acl') -f $item.FullName) }
+            $item.SetAccessControl($expected.Acl)
+            $actual = Get-TwMoveAcl $item
+            if (-not $actual.Protected -or $actual.Rules -cne $expected.Rules) {
+                throw ((Get-TwText 'move.acl') -f $item.FullName)
+            }
+        }
+        if ($folder) { foreach ($child in $item.GetFileSystemInfos()) { $pending.Push($child) } }
+    }
+}
+
+function Get-TwTreeStats([string]$Path, [switch]$CheckAccess) {
     if (-not (Test-TwPlainFolder $Path)) { throw (Get-TwText 'move.invalid') }
     $dirs = New-Object 'System.Collections.Generic.Stack[string]'
     $dirs.Push($Path)
@@ -125,6 +229,7 @@ function Get-TwTreeStats([string]$Path) {
     while ($dirs.Count) {
         foreach ($entry in ([IO.DirectoryInfo]$dirs.Pop()).GetFileSystemInfos()) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw (Get-TwText 'move.invalid') }
+            if ($CheckAccess) { $null = Get-TwMoveAcl $entry }
             if ($entry -is [IO.DirectoryInfo]) { $dirs.Push($entry.FullName); continue }
             $handle = $entry.Open('Open', 'Read', 'None')
             try { $bytes += $handle.Length; $count++ } finally { $handle.Dispose() }
@@ -145,15 +250,24 @@ function Copy-TwVerifiedFolder([string]$From, [string]$To) {
         $parent = Split-Path -Parent $parent
     }
     if ($parent.Length -gt 3 -and -not (Test-TwPlainFolder $parent)) { throw (Get-TwText 'move.invalid') }
-    $before = Get-TwTreeStats $From
+    $before = Get-TwTreeStats $From -CheckAccess
+    $rootAcl = Get-TwMoveAcl ([IO.DirectoryInfo]::new($From))
     $need = Get-TwRequiredBytes $before.Bytes
     $drive = $To.Substring(0, 2)
     if ((Get-TwFreeSpace $drive) -le $need) { throw ((Get-TwText 'move.space') -f $drive, (Format-TwSize $need)) }
     Write-TwLog ((Get-TwText 'move.copy') -f $From, $To)
-    [void][IO.Directory]::CreateDirectory($To)
+    if ($To -match '^([A-Z]:\\Relocated)\\') {
+        Initialize-TwMoveParent $Matches[1] $To
+    } elseif (-not (Test-TwPlainFolder (Split-Path -Parent $To))) {
+        throw (Get-TwText 'move.invalid')
+    }
+    if (Test-Path -LiteralPath $To) { throw ((Get-TwText 'move.conflict') -f $To) }
+    [void][IO.Directory]::CreateDirectory($To, $rootAcl.Acl)
     if (-not (Test-TwPlainFolder $To)) { throw (Get-TwText 'move.invalid') }
-    $null = & robocopy.exe $From $To /E /COPY:DAT /DCOPY:DAT /XJ /R:1 /W:1 /MT:16 /NFL /NDL /NP /NJH /NJS
+    # /DCOPY accepts no S flag. Verify the root, subdirectories and files independently.
+    $null = & "$env:SystemRoot\System32\robocopy.exe" $From $To /E /COPY:DATS /DCOPY:DAT /XJ /R:1 /W:1 /MT:16 /NFL /NDL /NP /NJH /NJS
     if ($LASTEXITCODE -ge 8) { throw "robocopy $LASTEXITCODE" }
+    Assert-TwCopyAcl $From $To -Sync
     $original = Get-TwTreeStats $From
     $copy = Get-TwTreeStats $To
     if ($copy.Files -ne $original.Files -or $copy.Bytes -ne $original.Bytes -or
@@ -176,10 +290,13 @@ function Move-TwItem($m) {
     $bak = "$src.tw-bak"
     if (Test-Path -LiteralPath $bak) { throw ((Get-TwText 'move.conflict') -f $bak) }
     if (Get-TwMoveRecords | Where-Object { $_.Id -eq $m.Id }) { throw (Get-TwText 'move.manifest') }
+    $root = Join-Path ([IO.Path]::GetPathRoot($dst)) 'Relocated'
     Copy-TwVerifiedFolder $src $dst
     Save-TwMoveManifest $m.Id $src $dst $true
     try {
         Rename-Item -LiteralPath $src -NewName (Split-Path -Leaf $bak) -ErrorAction Stop
+        Initialize-TwMoveParent $root $dst -VerifyOnly
+        Assert-TwCopyAcl $bak $dst
         $null = New-Item -ItemType Junction -Path $src -Target $dst -ErrorAction Stop
         if ((Get-TwMovedPath $m) -ne $dst) { throw (Get-TwText 'move.invalid') }
     } catch {
@@ -187,6 +304,7 @@ function Move-TwItem($m) {
             Rename-Item -LiteralPath $bak -NewName (Split-Path -Leaf $src) -ErrorAction Stop
         }
         if (Test-TwPlainFolder $src) { Save-TwMoveManifest $m.Id '' '' $false }
+        Write-TwLog ((Get-TwText 'move.held') -f $dst) 'WARN'
         throw
     }
     Remove-TwVerifiedCopy $bak $dst
@@ -198,6 +316,8 @@ function Restore-TwItem($m) {
     if (-not $dst -or $dst.Substring(0, 2) -notin @(Get-TwTargetVolumes | ForEach-Object { $_.DeviceID })) {
         throw (Get-TwText 'move.invalid')
     }
+    $root = Join-Path ([IO.Path]::GetPathRoot($dst)) 'Relocated'
+    Initialize-TwMoveParent $root $dst -VerifyOnly
     $staging = "$src.tw-bak"
     Copy-TwVerifiedFolder $dst $staging
     if ((Get-TwMovedPath $m) -ne $dst) { throw (Get-TwText 'move.invalid') }
@@ -205,7 +325,11 @@ function Restore-TwItem($m) {
     [IO.Directory]::Delete($src, $false)
     try { Rename-Item -LiteralPath $staging -NewName (Split-Path -Leaf $src) -ErrorAction Stop }
     catch {
-        if (-not (Test-Path -LiteralPath $src)) { $null = New-Item -ItemType Junction -Path $src -Target $dst -ErrorAction Stop }
+        if (-not (Test-Path -LiteralPath $src)) {
+            Initialize-TwMoveParent $root $dst -VerifyOnly
+            Assert-TwCopyAcl $staging $dst
+            $null = New-Item -ItemType Junction -Path $src -Target $dst -ErrorAction Stop
+        }
         throw
     }
     Save-TwMoveManifest $m.Id '' '' $false

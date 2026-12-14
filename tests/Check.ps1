@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# No changes to services, Windows settings, application state or files.
+# No system changes. File operations use disposable fixtures under tests only.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $root 'app'
@@ -39,6 +39,7 @@ foreach ($language in 'en', 'ru') {
     . (Join-Path $app 'Mover.ps1')
     $errors = @(Test-TwCatalog $script:TwCatalog)
     if ($errors.Count) { throw ($errors -join ', ') }
+    if ($script:TwCleanup.Count -ne 12 -or 'wintemp' -in $script:TwCleanup.Id) { throw 'Cleanup catalog' }
     foreach ($group in @($script:TwCatalog, $script:TwMoves, $script:TwCleanup)) {
         if (@($group | Group-Object { $_.Id } | Where-Object Count -gt 1).Count) { throw "Duplicate IDs $($group.Id -join ',')" }
         if (@($group | Where-Object { -not $_.Name -or -not $_.Desc -or ($_.Danger -and $_.Rec) }).Count) { throw 'Invalid entry' }
@@ -188,6 +189,218 @@ if ((Get-TwRequiredBytes 100) -ne 110 -or (Get-TwRequiredBytes 101) -ne 112) { t
 $null = [System.Management.Automation.Language.NullString]::Value
 'PASS destination validation and 10% free space margin'
 
+# Confine real NTFS operations to a unique folder beside this test, including the outside sentinel.
+& {
+    $base = Join-Path $PSScriptRoot ('tw-test-' + [guid]::NewGuid().ToString('N'))
+    if ((Test-Path -LiteralPath $base) -or -not (Test-TwPlainFolder $PSScriptRoot)) { throw 'Unsafe fixture root' }
+    # CodeDom must keep its temporary files in the disposable test tree as well.
+    $savedLanguage = $script:TwSettings.language
+    $savedTmp = $env:TMP
+    $savedTemp = $env:TEMP
+    $link = $null
+    $script:TwSettings.language = 'en'
+    $events = [Collections.Generic.List[string]]::new()
+    function Write-TwLog($Message, $Level) { $events.Add("$Level $Message") }
+    function Get-TwFreeSpace($Drive) { return [IO.DriveInfo]::new($Drive).AvailableFreeSpace }
+    function Get-TwFixtureRules([string]$Path) {
+        $acl = (Get-Item -LiteralPath $Path -Force).GetAccessControl('Access')
+        foreach ($ace in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            '{0}/{1}/{2}/{3}/{4}' -f $ace.IdentityReference.Value, $ace.AccessControlType,
+                [int]$ace.FileSystemRights, [int]$ace.InheritanceFlags, [int]$ace.PropagationFlags
+        }
+    }
+    function Add-TwFixtureGrant([string]$Path, [string]$Sid, [string]$Rights) {
+        $entry = Get-Item -LiteralPath $Path -Force
+        $acl = $entry.GetAccessControl('Access')
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($Sid), $Rights, 'Allow'))
+        $entry.SetAccessControl($acl)
+    }
+    try {
+        $null = New-Item -ItemType Directory -Path $base -ErrorAction Stop
+        $env:TMP = $base
+        $env:TEMP = $base
+        if (-not ('TwTestToken' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Security.Principal;
+using System.Runtime.InteropServices;
+public static class TwTestToken {
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr buffer, int size, out int length);
+
+    // Only the runner's own restriction SIDs may need extra access to disposable test data.
+    public static string[] RestrictedSids(IntPtr token) {
+        const int TokenRestrictedSids = 11;
+        int size;
+        GetTokenInformation(token, TokenRestrictedSids, IntPtr.Zero, 0, out size);
+        if (size <= 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+        IntPtr data = Marshal.AllocHGlobal(size);
+        try {
+            if (!GetTokenInformation(token, TokenRestrictedSids, data, size, out size))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var groups = new string[Marshal.ReadInt32(data)];
+            // TOKEN_GROUPS aligns its SID_AND_ATTRIBUTES array to pointer size.
+            for (int i = 0; i < groups.Length; i++) {
+                var sid = Marshal.ReadIntPtr(data, IntPtr.Size * (1 + 2 * i));
+                groups[i] = new SecurityIdentifier(sid).Value;
+            }
+            return groups;
+        } finally { Marshal.FreeHGlobal(data); }
+    }
+}
+'@
+        }
+        $restrictionSids = [TwTestToken]::RestrictedSids([Security.Principal.WindowsIdentity]::GetCurrent().Token)
+        $restricted = $restrictionSids.Count -gt 0
+        $fixtureAcl = New-TwRelocationAcl
+        if ($restricted) {
+            $fixtureAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                [Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+            # The runner also needs its workspace-specific access entries for test files.
+            foreach ($ace in [IO.Directory]::GetAccessControl($base).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                if ($ace.IdentityReference.Value -in $restrictionSids -and $ace.IdentityReference.Value -like 'S-1-5-21-*' -and
+                    $ace.AccessControlType -eq 'Allow') {
+                    $fixtureAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                        $ace.IdentityReference, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+                }
+            }
+        }
+        $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        foreach ($pf in $false, $true) {
+            $policy = New-TwRelocationAcl -ProgramFiles:$pf
+            $grants = @{}
+            foreach ($rule in $policy.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                if ($rule.AccessControlType -ne 'Allow' -or [int]$rule.InheritanceFlags -ne 3 -or
+                    [int]$rule.PropagationFlags -ne 0 -or $rule.IsInherited) { throw 'Invalid relocation inheritance' }
+                $grants[$rule.IdentityReference.Value] = [int]$rule.FileSystemRights
+            }
+            $full = [int][Security.AccessControl.FileSystemRights]::FullControl
+            if (-not $policy.AreAccessRulesProtected -or $grants['S-1-5-18'] -ne $full -or
+                $grants['S-1-5-32-544'] -ne $full -or $grants.Count -ne 3) { throw 'Unexpected relocation principals' }
+            if ($pf) {
+                if ($grants['S-1-5-32-545'] -ne [int][Security.AccessControl.FileSystemRights]'ReadAndExecute,Synchronize') {
+                    throw 'Program Files ACL'
+                }
+            } elseif ($grants[$userSid] -ne [int][Security.AccessControl.FileSystemRights]'Modify,Synchronize') { throw 'Relocated ACL' }
+        }
+        $relocated = Join-Path $base 'Relocated'
+        if (-not $restricted -and (Test-TwAdmin)) {
+            foreach ($name in 'Users', 'Program Files', 'Program Files (x86)') {
+                $path = Join-Path $relocated "$name\Example"
+                Initialize-TwMoveParent $relocated $path
+                Initialize-TwMoveParent $relocated $path -VerifyOnly
+                $parent = [IO.Directory]::GetAccessControl((Split-Path -Parent $path))
+                $policy = New-TwRelocationAcl -ProgramFiles:($name -ne 'Users')
+                if ($parent.GetSecurityDescriptorSddlForm('Access') -ne $policy.GetSecurityDescriptorSddlForm('Access')) {
+                    throw "Unexpected permissions on $name"
+                }
+            }
+            'PASS protected relocation hierarchy on disk'
+        } else {
+            'PASS protected root and Program Files policies in memory (restricted or non-admin)'
+        }
+        $insecure = Join-Path $base 'other\Relocated'
+        [void][IO.Directory]::CreateDirectory($insecure)
+        $blocked = $false
+        try { Initialize-TwMoveParent $insecure "$insecure\Users\App" }
+        catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $insecure) }
+        if (-not $blocked -or (Test-Path -LiteralPath "$insecure\Users")) { throw 'Inherited relocation root accepted' }
+        $target = Join-Path $base 'copy'
+        $programs = Join-Path $base 'programs'
+        [void][IO.Directory]::CreateDirectory($programs, $fixtureAcl)
+        $src = Join-Path $programs 'source'
+        [void][IO.Directory]::CreateDirectory("$src\sub")
+        [IO.File]::WriteAllText("$src\sub\one.txt", 'sample')
+        Add-TwFixtureGrant "$src\sub" 'S-1-5-32-545' 'ReadAndExecute'
+        Add-TwFixtureGrant "$src\sub\one.txt" 'S-1-5-11' 'Read'
+        Copy-TwVerifiedFolder $src $target
+        Assert-TwCopyAcl $src $target
+        foreach ($suffix in '', '\sub', '\sub\one.txt') {
+            $original = (Get-TwFixtureRules ($src + $suffix) | Sort-Object) -join '|'
+            $copy = (Get-TwFixtureRules ($target + $suffix) | Sort-Object) -join '|'
+            if (-not $original -or $copy -ne $original) { throw "DACL mismatch $suffix" }
+        }
+        Add-TwFixtureGrant "$target\sub\one.txt" 'S-1-5-11' 'Write'
+        $blocked = $false
+        try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f "$target\sub\one.txt") }
+        if (-not $blocked) { throw 'Writable nested file accepted' }
+        Add-TwFixtureGrant $target 'S-1-5-32-545' 'Modify'
+        $blocked = $false
+        try { Assert-TwCopyAcl $src $target } catch { $blocked = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $target) }
+        if (-not $blocked) { throw 'Writable destination accepted' }
+        'PASS NTFS relocation ACLs, real robocopy, nested DACL equality and broad-write rejection'
+        & {
+            # Widen the copy after verification, as the manifest is recorded. All paths remain in the fixture.
+            $transaction = @{ Destination = (Join-Path $base 'second'); Saved = $false; Checked = $false }
+            function Get-TwMoveDest { $transaction.Destination }
+            function Get-TwMoveRecords {}
+            function Save-TwMoveManifest($Id, $Src, $Dst, $Add) {
+                $transaction.Saved = $Add
+                if ($Add) { Add-TwFixtureGrant $Dst 'S-1-5-11' 'Modify' }
+            }
+            function Initialize-TwMoveParent($Root, $Destination, [switch]$VerifyOnly) {
+                if (-not $VerifyOnly -or $Destination -ne $transaction.Destination) { throw 'Unexpected relocation root' }
+                $transaction.Checked = $true
+            }
+            $rejected = $false
+            try { Move-TwItem @{ Id = 'fixture'; Src = $src } }
+            catch { $rejected = $_.Exception.Message -eq ((Get-TwText 'move.acl') -f $transaction.Destination) }
+            if (-not $rejected -or -not $transaction.Checked -or $transaction.Saved -or
+                (Test-Path -LiteralPath "$src.tw-bak") -or -not (Test-TwPlainFolder $src) -or
+                [IO.File]::ReadAllText("$src\sub\one.txt") -ne 'sample') { throw 'Failed pre-junction rollback' }
+        }
+        'PASS pre-junction ACL change restores the source and clears the manifest'
+
+        $clean = Join-Path $base 'cache'
+        $outside = Join-Path $base 'cache-sibling'
+        $link = Join-Path $clean 'redirect'
+        [void][IO.Directory]::CreateDirectory($outside)
+        [void][IO.Directory]::CreateDirectory($link)
+        [IO.File]::WriteAllText("$outside\keep.txt", 'sentinel')
+        [IO.File]::WriteAllText("$link\keep.txt", 'local')
+        [IO.File]::WriteAllText("$clean\delete.txt", 'gone')
+        [IO.File]::WriteAllText("$clean\new.txt", 'new')
+        [IO.File]::SetLastWriteTimeUtc("$clean\delete.txt", [DateTime]::UtcNow.AddDays(-2))
+        $stale = Get-Item -LiteralPath "$link\keep.txt" -Force
+        Rename-Item -LiteralPath $link -NewName 'original' -ErrorAction Stop
+        $null = New-Item -ItemType Junction -Path $link -Target $outside -ErrorAction Stop
+        $events.Clear()
+        $freed = Remove-TwFiles $clean 24
+        if ($freed -ne 4 -or [IO.File]::Exists("$clean\delete.txt") -or -not [IO.File]::Exists("$clean\new.txt") -or
+            -not ($events -like "*$link*")) { throw "Cleanup age or junction skip: $events" }
+        & {
+            # Replay a FileInfo from before the directory was replaced, plus a sibling with the same prefix.
+            function Get-TwFilesSafe { $stale; [IO.FileInfo]::new("$outside\keep.txt") }
+            $events.Clear()
+            if ((Remove-TwFiles $clean) -ne 0 -or $events.Count -ne 2) { throw 'Stale cleanup entry' }
+        }
+        if ([IO.File]::ReadAllText("$outside\keep.txt") -ne 'sentinel') { throw 'Cleanup escaped its root' }
+        if ('wintemp' -in $script:TwCleanup.Id -or (Test-TwCleanupRoot "$env:SystemRoot\Temp")) { throw 'Shared Windows Temp' }
+        'PASS cleanup age, real junction, stale FileInfo and sibling prefix, outside sentinel intact'
+    } finally {
+        $script:TwSettings.language = $savedLanguage
+        $env:TMP = $savedTmp
+        $env:TEMP = $savedTemp
+        try {
+            if ($link -and [IO.Directory]::Exists($link)) {
+                $junction = Get-Item -LiteralPath $link -Force -ErrorAction Stop
+                if ($junction.LinkType -ne 'Junction' -or @($junction.Target)[0] -ne $outside) { throw 'Unexpected fixture link' }
+                # Unlink only the verified junction. PS 5.1 recursive removal can traverse it.
+                [IO.Directory]::Delete($link, $false)
+            }
+            if (Test-Path -LiteralPath $base) {
+                $resolved = (Resolve-Path -LiteralPath $base -ErrorAction Stop).ProviderPath
+                if ((Split-Path -Parent $resolved) -ne $PSScriptRoot -or $resolved -ne $base -or
+                    (Split-Path -Leaf $resolved) -notmatch '^tw-test-[a-f0-9]{32}$') { throw 'Unsafe teardown' }
+                $null = Get-TwTreeStats $resolved
+                Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+            }
+        } catch { Write-Warning "Test cleanup failed: $($_.Exception.Message)"; throw }
+    }
+}
+
 $bad = $valid.Clone()
 $bad.Id = 'fixture'
 $bad.Rec = $false
@@ -226,9 +439,17 @@ if (-not @(Test-TwCatalog @($bad)).Count) { throw 'Guard missed a protected scri
     if (-not $stopped) { throw 'Backup failure did not stop the batch' }
 }
 'PASS batch stopped on restore and backup failures'
+$launcher = Get-Content -LiteralPath (Join-Path $app 'Tweaker.ps1') -Raw -Encoding UTF8
+$firstFrame = $launcher.IndexOf('[Windows.Threading.Dispatcher]::PushFrame($frame)')
+if ($firstFrame -lt 0 -or $launcher.Substring(0, $firstFrame) -match 'Core\.ps1|Lang\.ps1|Catalog\.ps1|UI\.xaml|Find-TwSteamGame|Update-TwState') {
+    throw 'Discovery or page data loaded before the first frame'
+}
+'PASS WPF first frame precedes page data and discovery'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 [xml]$xml = Get-Content -LiteralPath (Join-Path $app 'UI.xaml') -Raw -Encoding UTF8
-$window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
+$window = [Windows.Window]::new()
+$window.Resources = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
+$window.Style = $window.FindResource('MainWindow')
 $window.Content = $window.FindResource('Workspace').LoadContent()
 foreach ($name in 'NavList', 'ContentHost', 'LanguageButton', 'LogBox', 'BtnApplyRec', 'BtnRevertAll') {
     if (-not $window.Content.FindName($name)) { throw $name }
