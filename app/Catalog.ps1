@@ -147,25 +147,26 @@ function Test-TwEdgePresent {
     (Test-Path -LiteralPath "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
 }
 
-function Set-TwDownloadsFlat([bool]$Flat) {
-    $hkcuType = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}'
-    if (-not $Flat) {
-        Remove-TwRegKey $hkcuType
-        return
-    }
-    $hkcuView = "$hkcuType\TopViews\{00000000-0000-0000-0000-000000000000}"
+$script:TwDownloadsType = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}'
+function Get-TwDownloadsSpecs {
+    $hkcuView = "$script:TwDownloadsType\TopViews\{00000000-0000-0000-0000-000000000000}"
     $hklmView = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}\TopViews\{00000000-0000-0000-0000-000000000000}'
     $col = Get-TwRegValue $hklmView 'ColumnList'
     if ($col -isnot [string] -or $col -eq $script:D) {
         $col = 'prop:0(34)System.ItemNameDisplay;0System.DateModified;0System.ItemTypeText;0System.Size'
     }
-    Set-TwRegValue $hkcuView 'Name' 'NoName' 'String'
-    Set-TwRegValue $hkcuView 'LogicalViewMode' 1 'DWord'
-    Set-TwRegValue $hkcuView 'Order' 0 'DWord'
-    Set-TwRegValue $hkcuView 'PrimaryProperty' 'System.DateModified' 'String'
-    Set-TwRegValue $hkcuView 'SortByList' 'prop:-System.DateModified' 'String'
-    Set-TwRegValue $hkcuView 'ColumnList' $col 'String'
-    Set-TwRegValue $hkcuView 'GroupBy' '' 'String'
+    New-TwRegistrySpec $hkcuView 'Name' 'NoName' $script:D 'String'
+    New-TwRegistrySpec $hkcuView 'LogicalViewMode' 1 $script:D 'DWord'
+    New-TwRegistrySpec $hkcuView 'Order' 0 $script:D 'DWord'
+    New-TwRegistrySpec $hkcuView 'PrimaryProperty' 'System.DateModified' $script:D 'String'
+    New-TwRegistrySpec $hkcuView 'SortByList' 'prop:-System.DateModified' $script:D 'String'
+    New-TwRegistrySpec $hkcuView 'ColumnList' $col $script:D 'String'
+    New-TwRegistrySpec $hkcuView 'GroupBy' '' $script:D 'String'
+}
+
+function Set-TwDownloadsFlat([bool]$Flat) {
+    if (-not $Flat) { Remove-TwRegKey $script:TwDownloadsType; return }
+    foreach ($r in Get-TwDownloadsSpecs) { Set-TwRegValue $r.P $r.N $r.On $r.T }
 }
 
 function Set-TwExeThrottleOptOut([bool]$OptOut) {
@@ -192,6 +193,15 @@ function Get-TwBgPackages {
 }
 function Test-TwBgAllowed($Pkg) { foreach ($a in $script:TwBgAllow) { if ($Pkg.Name -like "*$a*") { return $true } }; return $false }
 
+function Get-TwBackgroundSpecs {
+    New-TwRegistrySpec $BGA 'GlobalUserDisabled' 0 $script:D
+    foreach ($p in Get-TwBgPackages) {
+        $key = "$BGA\$($p.PackageFamilyName)"
+        $value = if (Test-TwBgAllowed $p) { $script:D } else { 1 }
+        foreach ($name in 'Disabled','DisabledByUser') { New-TwRegistrySpec $key $name $value $script:D }
+    }
+}
+
 function Set-TwMouseAccel([bool]$On) {
     Initialize-TwNative
     $p = if ($On) { [int[]](6, 10, 1) } else { [int[]](0, 0, 0) }
@@ -211,7 +221,8 @@ $script:TwCatalog = @(
    Why = (Get-TwText 'sec.defender.why'); Tags = @('defender', 'realtime')
    Name = (Get-TwText 'sec.defender.name')
    Desc = (Get-TwText 'sec.defender.desc')
-   Available = { [bool](Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) -and [bool](Get-Command Set-MpPreference -ErrorAction SilentlyContinue) }
+   Available = { if ($script:TwCache.ContainsKey('DefenderReady')) { return $script:TwCache.DefenderReady }
+                 [bool](Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) -and [bool](Get-Command Set-MpPreference -ErrorAction SilentlyContinue) }
    Test = {
        $st = Get-TwDefenderStatus
        $st.RealTimeProtectionEnabled -and $st.BehaviorMonitorEnabled
@@ -224,8 +235,9 @@ $script:TwCatalog = @(
    Why = (Get-TwText 'sec.cloud.why'); Tags = @('defender', 'cloud')
    Name = (Get-TwText 'sec.cloud.name')
    Desc = (Get-TwText 'sec.cloud.desc')
-   Available = { [bool](Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and [bool](Get-Command Set-MpPreference -ErrorAction SilentlyContinue) }
-   Test = { (Get-MpPreference -ErrorAction Stop).MAPSReporting -ne 0 }
+   Available = { if ($script:TwCache.ContainsKey('CloudReady')) { return $script:TwCache.CloudReady }
+                 [bool](Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and [bool](Get-Command Set-MpPreference -ErrorAction SilentlyContinue) }
+   Test = { if ($script:TwCache.ContainsKey('Cloud')) { return $script:TwCache.Cloud -ne 0 }; (Get-MpPreference -ErrorAction Stop).MAPSReporting -ne 0 }
    Apply = { Enable-TwCloudProtection }
    Revert = { throw (Get-TwText 'guard.enableOnly') } }
 
@@ -350,18 +362,8 @@ $script:TwCatalog = @(
        }
        return $true
    }
-   Apply = {
-       Set-TwRegValue $BGA 'GlobalUserDisabled' 0
-       foreach ($p in Get-TwBgPackages) {
-           $k = "$BGA\$($p.PackageFamilyName)"
-           if (Test-TwBgAllowed $p) { Set-TwRegValue $k 'Disabled' $D; Set-TwRegValue $k 'DisabledByUser' $D }
-           else { Set-TwRegValue $k 'Disabled' 1; Set-TwRegValue $k 'DisabledByUser' 1 }
-       }
-   }
-   Revert = {
-       Set-TwRegValue $BGA 'GlobalUserDisabled' $D
-       foreach ($p in Get-TwBgPackages) { $k = "$BGA\$($p.PackageFamilyName)"; Set-TwRegValue $k 'Disabled' $D; Set-TwRegValue $k 'DisabledByUser' $D }
-   } }
+   Apply = { foreach ($r in Get-TwBackgroundSpecs) { Set-TwRegValue $r.P $r.N $r.On } }
+   Revert = { foreach ($r in Get-TwBackgroundSpecs) { Set-TwRegValue $r.P $r.N $r.Off } } }
 
 @{ Id = 'perf.bgall'; Cat = 'performance'; Rec = $false; Risk = 'Safe'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Battery'; Reboot = 'None'
@@ -520,14 +522,14 @@ $script:TwCatalog = @(
    Apply = { Set-TwExeThrottleOptOut $true }
    Revert = { Set-TwExeThrottleOptOut $false } }
 
-@{ Id = 'game.mpo'; Cat = 'games'; Rec = $false; Risk = 'Caution'
+@{ Id = 'game.mpo'; Cat = 'games'; Rec = $false; NoPreset = $true; Risk = 'Caution'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Reboot'
    Why = (Get-TwText 'game.mpo.why'); Tags = @('mpo', 'dwm', 'flicker', 'overlay')
    Name = (Get-TwText 'game.mpo.name')
    Desc = (Get-TwText 'game.mpo.desc')
    Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode' 5 $D) }
 
-@{ Id = 'game.vrropt'; Cat = 'games'; Rec = $false; Risk = 'Safe'
+@{ Id = 'game.vrropt'; Cat = 'games'; Rec = $false; NoPreset = $true; Risk = 'Caution'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'FPS'; Reboot = 'None'
    Why = (Get-TwText 'game.vrropt.why'); Tags = @('vrr', 'freesync', 'gsync', 'directx')
    Available = { Test-TwGraphics }
@@ -995,7 +997,7 @@ $script:TwCatalog = @(
    Desc = (Get-TwText 'exp.longpaths.desc')
    Reg = @(New-TwRegistrySpec 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' 1 0) }
 
-@{ Id = 'exp.downloadsgroup'; Cat = 'explorer'; Rec = $false; Risk = 'Safe'
+@{ Id = 'exp.downloadsgroup'; Cat = 'explorer'; Rec = $false; NoPreset = $true; Risk = 'Caution'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Explorer'
    Why = (Get-TwText 'exp.downloadsgroup.why'); Tags = @('downloads', 'grouping', 'explorer')
    Name = (Get-TwText 'exp.downloadsgroup.name')

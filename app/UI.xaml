@@ -88,7 +88,7 @@
     <!-- навигация -->
     <Style x:Key="Nav" TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="#C9CEDA"/>
-      <Setter Property="Padding" Value="10,3.5"/>
+      <Setter Property="Padding" Value="10,2.5"/>
       <Setter Property="Margin" Value="0,0.5"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
@@ -197,10 +197,18 @@
       </Grid>
 
       <!-- баннер -->
-      <Border x:Name="Banner" Grid.Row="1" Margin="22,0,22,10" Background="#3A2A12" BorderBrush="#7A5A20" BorderThickness="1"
+      <StackPanel Grid.Row="1">
+        <Border x:Name="DriftBanner" Margin="22,0,22,10" Background="#152744" CornerRadius="8" Padding="12,8" Visibility="Collapsed">
+          <DockPanel>
+            <Button x:Name="DriftRestore" DockPanel.Dock="Right" Style="{StaticResource BtnAccent}"/>
+            <TextBlock x:Name="DriftText" TextWrapping="Wrap" Foreground="#B9D2FF" VerticalAlignment="Center"/>
+          </DockPanel>
+        </Border>
+        <Border x:Name="Banner" Margin="22,0,22,10" Background="#3A2A12" BorderBrush="#7A5A20" BorderThickness="1"
               CornerRadius="8" Padding="12,8" Visibility="Collapsed">
-        <TextBlock x:Name="BannerText" TextWrapping="Wrap" Foreground="#F3D9A4"/>
-      </Border>
+          <TextBlock x:Name="BannerText" TextWrapping="Wrap" Foreground="#F3D9A4"/>
+        </Border>
+      </StackPanel>
 
       <!-- контент -->
       <ScrollViewer x:Name="ContentScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="22,0,16,10">

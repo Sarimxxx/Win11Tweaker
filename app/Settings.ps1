@@ -29,6 +29,8 @@ function Set-TwDataPaths([string]$Root) {
     $script:TwMoveManifest = Join-Path $script:TwConfigDir 'moves.json'
     $script:TwLogDir = Join-Path $Root $script:TwSettings.logDir
     $script:TwBackupDir = Join-Path $Root 'backups'
+    $script:TwHistoryDir = Join-Path $Root 'history'
+    $script:TwAppliedFile = Join-Path $script:TwHistoryDir 'applied.json'
 }
 
 function Sync-TwCustomTweaks([object[]]$Catalog) {
@@ -36,7 +38,7 @@ function Sync-TwCustomTweaks([object[]]$Catalog) {
     $allowed = @{}
     foreach ($t in $Catalog) {
         if (-not $t.Id) { continue }
-        if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx) { continue }
+        if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.NoPreset -or $t.ConfirmOnly -or $t.Appx) { continue }
         $allowed[$t.Id] = $true
     }
     $script:TwSettings.customTweaks = @(
@@ -59,6 +61,8 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         addonPresets = @()
         customTweaks = @()
         powerThrottleExe = ''
+        checkUpdates = $false
+        retentionDays = 0
     }
     # Keep the manifest with the settings even when the next launch is elevated.
     $root = $script:TwRoot
@@ -90,6 +94,10 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             }
             if ($null -ne $saved.customTweaks) {
                 $script:TwSettings.customTweaks = @($saved.customTweaks | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9._-]+$' } | Select-Object -Unique)
+            }
+            if ($saved.checkUpdates -is [bool]) { $script:TwSettings.checkUpdates = $saved.checkUpdates }
+            if (($saved.retentionDays -is [int] -or $saved.retentionDays -is [long]) -and $saved.retentionDays -ge 0 -and $saved.retentionDays -le 3650) {
+                $script:TwSettings.retentionDays = [int]$saved.retentionDays
             }
             if ($saved.powerThrottleExe -is [string] -and $saved.powerThrottleExe -match '^[A-Za-z]:\\[^"<>|*?]+\.exe$' -and $saved.powerThrottleExe -notmatch '(^|[\\/])\.\.([\\/]|$)') {
                 $script:TwSettings.powerThrottleExe = $saved.powerThrottleExe
@@ -123,8 +131,20 @@ function Write-TwJson([string]$Path, $Value) {
     $temp = Join-Path (Split-Path -Parent $Path) ([IO.Path]::GetRandomFileName())
     try {
         $json = ConvertTo-Json -InputObject $Value -Depth 6 -ErrorAction Stop
-        [IO.File]::WriteAllText($temp, $json, [Text.Encoding]::UTF8)
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value) }
+        [IO.File]::WriteAllText($temp, $json, [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($Path)) {
+            $noBackup = [System.Management.Automation.Language.NullString]::Value
+            try { [IO.File]::Replace($temp, $Path, $noBackup) }
+            catch [UnauthorizedAccessException] {
+                # A restricted token can lack WRITE_DAC even for its own temporary files.
+                # Ignore metadata merge failures only when both files already have identical access rules.
+                $access = [Security.AccessControl.AccessControlSections]::Access
+                $oldAcl = [IO.File]::GetAccessControl($Path, $access).GetSecurityDescriptorSddlForm($access)
+                $newAcl = [IO.File]::GetAccessControl($temp, $access).GetSecurityDescriptorSddlForm($access)
+                if ($oldAcl -cne $newAcl) { throw }
+                [IO.File]::Replace($temp, $Path, $noBackup, $true)
+            }
+        }
         else { [IO.File]::Move($temp, $Path) }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }

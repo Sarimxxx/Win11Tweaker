@@ -189,7 +189,11 @@ function Get-TwTaskMap {
     if ($null -eq $script:TwCache.Tasks) {
         $m = @{}
         $root = New-Object System.Collections.Generic.List[object]
-        foreach ($task in Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        if ($script:TwCache.ContainsKey('TaskInventory')) {
+            $inventory = $script:TwCache.TaskInventory
+            $script:TwCache.Remove('TaskInventory')
+        } else { $inventory = @(Get-ScheduledTask -ErrorAction SilentlyContinue) }
+        foreach ($task in $inventory) {
             $m[$task.TaskPath + $task.TaskName] = [string]$task.State
             if ($task.TaskPath -eq '\') { $root.Add($task) }
         }
@@ -320,7 +324,7 @@ function Test-TwAvailable($Item) {
 # ----------------------------------------------------- движок твиков
 function Get-TwTweakState($t) {
     if (-not (Test-TwAvailable $t)) { return 'NA' }
-    $res = New-Object System.Collections.Generic.List[bool]
+    $res = [Collections.Generic.List[bool]]::new()
     foreach ($r in @($t.Reg))  { if ($r) { $res.Add((Test-TwRegMatch $r $r.On)) } }
     foreach ($s in @($t.Svc))  { if ($s) { $st = Get-TwSvcStart $s.N; if ($st -ne 'Absent') { $res.Add($st -eq $s.On) } } }
     foreach ($k in @($t.Task)) { if ($k) { $st = Get-TwTaskState $k; if ($st -ne 'Absent') { $res.Add($st -eq 'Disabled') } } }
@@ -328,13 +332,18 @@ function Get-TwTweakState($t) {
         $record = Join-Path $script:TwBackupDir ($t.Id + '.json')
         if (Test-Path -LiteralPath $record) {
             $saved = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($saved) { return 'On' }
+            $tracked = @($t.Appx | Where-Object { $saved -contains $_ })
+            if ($tracked.Count) {
+                $back = @($tracked | Where-Object { Test-TwAppxPresent $_ }).Count
+                if (-not $back) { return 'On' }
+                if ($back -lt $tracked.Count) { return 'Partial' }
+            }
         }
         return 'Off'
     }
     if ($t.Test) { try { $res.Add([bool](& $t.Test)) } catch { return 'NA' } }
     if ($res.Count -eq 0) { return 'NA' }
-    $on = @($res | Where-Object { $_ }).Count
+    $on = 0; foreach ($matchesState in $res) { if ($matchesState) { $on++ } }
     if ($on -eq $res.Count) { return 'On' }
     if ($on -eq 0) { return 'Off' }
     return 'Partial'
@@ -355,9 +364,18 @@ function Invoke-TwTweak($t, [bool]$Enable) {
         }
         foreach ($s in @($t.Svc)) { if ($s) { Set-TwSvcStart $s.N $(if ($Enable) { $s.On } else { $s.Off }) } }
         foreach ($k in @($t.Task)) { if ($k) { Set-TwTaskState $k (-not $Enable) } }
-        if ($t.Appx) { Set-TwAppRegistration $t $Enable }
+        if ($t.Appx) {
+            Set-TwAppRegistration $t $Enable
+            if ($Enable -and (Get-TwTweakState $t) -notin 'On','Partial') { return $null }
+        }
         $sb = if ($Enable) { $t.Apply } else { $t.Revert }
-        if ($sb) { & $sb }
+        if ($t.Id -eq 'perf.power' -and $t.PowerTarget) {
+            Set-TwPowerState $t.PowerTarget.Scheme $t.PowerTarget.Overlay
+        } elseif ($t.Id -eq 'perf.pcieaspm' -and $null -ne $t.AcTarget) {
+            Set-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm $t.AcTarget
+        } elseif ($t.Id -eq 'game.usbsuspend' -and $null -ne $t.AcTarget) {
+            Set-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend $t.AcTarget
+        } elseif ($sb) { & $sb }
         Write-TwLog ((Get-TwText 'action.done') -f $t.Name) 'OK'
         return $true
     } catch {
@@ -374,12 +392,14 @@ function Restart-TwExplorer {
 }
 
 function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
+    $completed = [Collections.Generic.List[string]]::new()
     $notifyExplorer = $false; $explorer = $false; $reboot = $false; $logoff = $false; $fail = 0; $i = 0
     foreach ($t in $Tweaks) {
         $i++; Send-TwProgress ([int](100 * $i / [math]::Max(1, $Tweaks.Count))) $t.Name
         $result = Invoke-TwTweak $t $Enable
         if ($null -eq $result) { continue }
         if ($result) {
+            $completed.Add($t.Id)
             if ($t.Reboot -eq 'Logoff') { $logoff = $true }
             # Metadata alone must not introduce new automatic Explorer restarts.
             if ($t.Reboot -eq 'Explorer') {
@@ -389,12 +409,49 @@ function Invoke-TwTweakList([object[]]$Tweaks, [bool]$Enable) {
         } else { $fail++ }
     }
     $script:TwCache = @{}
+    if ($completed.Count) {
+        try { Update-TwApplied $completed.ToArray() $Enable }
+        catch { Write-TwLog ((Get-TwText 'settings.write') -f $_.Exception.Message) 'WARN' }
+    }
     if ($explorer) { Restart-TwExplorer }
     elseif ($notifyExplorer) { Write-TwLog (Get-TwText 'explorer.required') 'WARN' }
     if ($reboot) { Write-TwLog (Get-TwText 'reboot.required') 'WARN' }
     elseif ($logoff) { Write-TwLog (Get-TwText 'logoff.required') 'WARN' }
     Write-TwLog ((Get-TwText 'action.result') -f $Tweaks.Count, $fail) $(if ($fail) { 'WARN' } else { 'OK' })
     return [pscustomobject]@{ Count = $Tweaks.Count; Failed = $fail; Reboot = $reboot }
+}
+
+function Get-TwAppliedIds {
+    if (-not [IO.File]::Exists($script:TwAppliedFile)) { return }
+    $data = [IO.File]::ReadAllText($script:TwAppliedFile) | ConvertFrom-Json -ErrorAction Stop
+    foreach ($id in $data.Ids) {
+        if ($id -is [string] -and $id -match '^[a-z0-9._-]+$') { $id }
+    }
+}
+
+function Update-TwApplied([string[]]$Ids, [bool]$Enable) {
+    $kept = @(Get-TwAppliedIds | Where-Object { $_ -notin $Ids })
+    if ($Enable) { $kept += $Ids }
+    [void][IO.Directory]::CreateDirectory($script:TwHistoryDir)
+    Write-TwJson $script:TwAppliedFile @{ Ids = @($kept | Sort-Object -Unique) }
+}
+
+function Get-TwDrift([hashtable]$States) {
+    try {
+        $ids = @(Get-TwAppliedIds)
+        foreach ($item in $script:TwCatalog) {
+            if ($item.Id -in $ids -and $States[$item.Id] -in 'Off','Partial') { $item.Id }
+        }
+    } catch { Write-TwLog ((Get-TwText 'drift.invalid') -f $_.Exception.Message) 'WARN' }
+}
+
+function Test-TwRecentUpdate {
+    if (-not [IO.File]::Exists($script:TwAppliedFile)) { return $false }
+    try {
+        $filter = @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WindowsUpdateClient'
+                     Id = 19; StartTime = [IO.File]::GetLastWriteTime($script:TwAppliedFile) }
+        return [bool](Get-WinEvent -FilterHashtable $filter -MaxEvents 1 -ErrorAction Stop)
+    } catch { return $false }
 }
 
 function Invoke-TwRecommended([object[]]$Catalog) {
@@ -415,7 +472,7 @@ $script:TwGuardServices = 'wuauserv', 'BITS', 'DoSvc', 'AppXSvc', 'ClipSVC', 'In
     'BFE', 'mpssvc', 'WinDefend', 'SecurityHealthService', 'wscsvc', 'XblAuthManager', 'XblGameSave', 'XboxNetApiSvc',
     'XboxGipSvc', 'GamingServices', 'GamingServicesNet', 'FACEIT', 'FACEITService', 'EasyAntiCheat', 'EasyAntiCheat_EOS',
     'BEService', 'SafeExamBrowser', 'vgc', 'vgk', 'iphlpsvc', 'TokenBroker', 'wlidsvc'
-$script:TwGuardRegex = 'DeviceGuard|SecureBoot|HypervisorEnforcedCodeIntegrity|FeatureSettingsOverride|Memory Management|\\Control\\CI\\|kernel\\.*Mitigation|Hyper-V|VirtualizationBasedSecurity|HVCI|MemoryIntegrity|IOMMU|\\TPM|\\VBS|\\DEP|DataExecutionPrevention|NoExecute|SmartScreen|EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|Windows[ ]?Update|NoAutoUpdate|Windows Defender|DisableRealtimeMonitoring|SpynetReporting|ExploitGuard|CodeIntegrity|EnableVirtualization|\\UAC'
+$script:TwGuardRegex = 'DeviceGuard|SecureBoot|HypervisorEnforcedCodeIntegrity|FeatureSettingsOverride|Memory Management|\\Control\\CI\\|kernel\\.*Mitigation|Hyper-V|VirtualizationBasedSecurity|HVCI|MemoryIntegrity|IOMMU|\\TPM|\\VBS|\\DEP|DataExecutionPrevention|NoExecute|SmartScreen|EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|Windows[ ]?Update|NoAutoUpdate|DeferQualityUpdates|Windows[ ]?Firewall|FirewallPolicy|Windows Defender|DisableRealtimeMonitoring|SpynetReporting|ExploitGuard|CodeIntegrity|EnableVirtualization|\\UAC'
 $script:TwGuardTask = 'Windows Defender|WindowsUpdate|Windows Update|UpdateOrchestrator|MsMpEng|SecurityHealthSystray|SmartScreen|SecurityHealth|SecureBoot|BitLocker|DeviceGuard|Defender|FACEIT|EasyAntiCheat|BattlEye'
 
 # Keep the only permitted Defender operations separate from the declarative catalog.
@@ -434,8 +491,6 @@ $script:TwAllowedWuPolicies = @(
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\ExcludeWUDriversInQualityUpdate',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferFeatureUpdates',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferFeatureUpdatesPeriodInDays',
-    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferQualityUpdates',
-    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferQualityUpdatesPeriodInDays',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\RestartNotificationsAllowed2',
     'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers'
 )
@@ -473,7 +528,7 @@ function Test-TwCatalog([object[]]$Catalog) {
             if ($task -match $script:TwGuardTask) { $errors += "GUARD: $($t.Id) $task" }
         }
         if ($t.Apply -and -not $t.Revert) { $errors += (Get-TwText 'item.noRevert') -f $t.Id }
-        if ($t.Rec -and ($t.ConfirmOnly -or $t.Appx -or $t.Risk -in 'Caution', 'Security')) { $errors += "GUARD: $($t.Id) Rec" }
+        if ($t.Rec -and ($t.NoPreset -or $t.ConfirmOnly -or $t.Appx -or $t.Risk -in 'Caution', 'Security')) { $errors += "GUARD: $($t.Id) Rec" }
         if ($t.EnableOnly -and (-not $t.NoRevertAll -or [string]$t.Revert -notmatch '^\s*throw ')) { $errors += "GUARD: $($t.Id)" }
         foreach ($block in @($t.Apply, $t.Revert)) {
             if (-not $block) { continue }
@@ -559,13 +614,18 @@ function New-TwBackup([object[]]$Catalog) {
         if ($LASTEXITCODE -ne 0) { throw ((Get-TwText 'backup.failed') -f $k) }
     }
     $svc = @{}; foreach ($t in $Catalog) { foreach ($s in @($t.Svc)) { if ($s) { $svc[$s.N] = Get-TwSvcStart $s.N } } }
-    $svc | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'services.json') -Encoding UTF8
+    Write-TwJson (Join-Path $dir 'services.json') $svc
     $tasks = @{}; foreach ($t in $Catalog) { foreach ($k in @($t.Task)) { if ($k) { $tasks[$k] = Get-TwTaskState $k } } }
-    $tasks | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'tasks.json') -Encoding UTF8
+    Write-TwJson (Join-Path $dir 'tasks.json') $tasks
     $states = [ordered]@{}; foreach ($t in $Catalog) { $states[$t.Id] = Get-TwTweakState $t }
-    $states | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'tweaks.json') -Encoding UTF8
+    Write-TwJson (Join-Path $dir 'tweaks.json') $states
     (Get-TwAppxNames) | Sort-Object | Set-Content -LiteralPath (Join-Path $dir 'appx.txt') -Encoding UTF8
     & powercfg.exe /getactivescheme | Set-Content -LiteralPath (Join-Path $dir 'power.txt') -Encoding UTF8
+    . (Join-Path $PSScriptRoot 'History.ps1')
+    Write-TwSnapshot $dir $Catalog $states
+    if ($script:TwSettings.retentionDays -and -not $TwRequest.Snapshot) {
+        Remove-TwExpiredBackups $script:TwSettings.retentionDays
+    }
     Write-TwLog ((Get-TwText 'backup.ready') -f $i) 'OK'
     return $dir
 }

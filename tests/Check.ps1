@@ -430,7 +430,7 @@ $bad.Id = 'fixture'
 $bad.Rec = $false
 if (@(Test-TwCatalog @($bad)).Count) { throw 'Invalid Guard fixture' }
 foreach ($value in 'DeviceGuard', 'SecureBoot', 'TPM', 'DEP', 'IOMMU', 'MemoryIntegrity', 'HVCI', 'VBS',
-        'NoAutoUpdate', 'SmartScreen', 'EnableLUA', 'ConsentPromptBehaviorAdmin', 'DisableRealtimeMonitoring') {
+        'NoAutoUpdate', 'WindowsFirewall', 'FirewallPolicy', 'SmartScreen', 'EnableLUA', 'ConsentPromptBehaviorAdmin', 'DisableRealtimeMonitoring') {
     $bad.Reg = @(@{ P = 'HKLM:\Software\Example'; N = $value })
     if (-not @(Test-TwCatalog @($bad)).Count) { throw "Guard accepted $value" }
 }
@@ -450,7 +450,7 @@ $bad.Apply = { Set-TwRegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows
 $bad.Revert = { throw 'test only' }
 if (-not @(Test-TwCatalog @($bad)).Count) { throw 'Guard missed a protected script block' }
 $bad.Remove('Apply'); $bad.Remove('Revert')
-foreach ($wuDisable in 'NoAutoUpdate', 'DisableWindowsUpdateAccess', 'AUOptions', 'SetDisableUXWUAccess') {
+foreach ($wuDisable in 'NoAutoUpdate', 'DisableWindowsUpdateAccess', 'AUOptions', 'SetDisableUXWUAccess', 'DeferQualityUpdates', 'DeferQualityUpdatesPeriodInDays') {
     $bad.Reg = @(@{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; N = $wuDisable })
     if (-not @(Test-TwCatalog @($bad)).Count) { throw "Guard accepted WU disable $wuDisable" }
 }
@@ -516,6 +516,15 @@ if (-not $statusObject.System -or $statusObject.System.Build -ne $sys.Build -or 
 # Presets: guard, security exclusion, laptop/work rules, combining, conflicts, auto-suggestion, Lang keys and read-only -ListPresets.
 $catById = @{}
 foreach ($t in $script:TwCatalog) { $catById[$t.Id] = $t }
+foreach ($id in 'game.mpo', 'game.vrropt', 'exp.downloadsgroup') {
+    $item = $catById[$id]
+    if ($item.Risk -ne 'Caution' -or $item.Rec -or -not $item.NoPreset -or $id -in $script:TwPresets.Tweaks) { throw "Manual only $id" }
+    $script:TwSettings.customTweaks = @($id)
+    if (-not @(Test-TwPresets $script:TwPresets $script:TwCatalog).Count) { throw "Custom accepted $id" }
+    Sync-TwCustomTweaks $script:TwCatalog
+    if ($script:TwSettings.customTweaks.Count) { throw "Stored custom accepted $id" }
+}
+'PASS quality updates protected and manual-only MPO, VRR, Downloads'
 $expectedPresets = 'safe', 'universal', 'gaming', 'esports', 'responsive', 'privacy', 'laptop', 'lowend', 'work', 'custom'
 foreach ($pidName in $expectedPresets) {
     $p = Get-TwPreset $pidName
@@ -573,7 +582,13 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
         $script:TwRoot = $prevRoot
         $script:TwSettings = $prevSettings
         Set-TwDataPaths $root
-        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $tempRoot) {
+            try {
+                if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($tempRoot)) -ne $PSScriptRoot -or
+                    [IO.Path]::GetFileName($tempRoot) -notmatch '^tw-cfg-[a-f0-9]{32}$') { throw 'Unsafe config teardown' }
+                Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop
+            } catch { Write-Warning $_.Exception.Message; throw }
+        }
     }
 }
 # Verify GUI Invoke-TwPresetApply blocks app.junk and ignores -SkipPrompt on Caution/Appx/ConfirmOnly.
@@ -602,7 +617,7 @@ if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudel
     }
 
     $prompts.Clear()
-    $cautionItem = $script:TwCatalog | Where-Object { $_.Id -eq 'game.mpo' } | Select-Object -First 1
+    $cautionItem = $script:TwCatalog | Where-Object { $_.Id -eq 'perf.power' } | Select-Object -First 1
     $fakeCautionSel = [pscustomobject]@{ Conflicts = @(); Presets = @((Get-TwPreset 'custom')); Tweaks = @($cautionItem); AvailableCount = 1 }
     $appliedCaution = Invoke-TwPresetApply -PresetIds @('custom') -Selection $fakeCautionSel -SkipPrompt
     if ($appliedCaution -or $jobs.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'YesNo|Warning*') {
@@ -638,3 +653,318 @@ $afterExists = Test-Path -LiteralPath $settingsPath
 $afterHash = if ($afterExists) { (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash } else { '' }
 if ($beforeExists -ne $afterExists -or $beforeHash -ne $afterHash) { throw 'ListPresets modified settings.json' }
 "PASS CLI -ListPresets read-only ($($presetList.Count) presets, settings untouched)"
+
+# Stage 4. The only writable paths in these tests are below a unique fixture in tests.
+foreach ($module in 'Changes','History','Metrics','Profiles','Options') { . (Join-Path $app ($module + '.ps1')) }
+function Assert-TwRejected([scriptblock]$Action, [string]$Label) {
+    $rejected = $false
+    try { $null = & $Action } catch { $rejected = $true }
+    if (-not $rejected) { throw "Accepted $Label" }
+}
+
+function Get-TwDataFingerprint {
+    foreach ($folder in 'config','logs','backups','history') {
+        $path = Join-Path $root $folder
+        if ([IO.Directory]::Exists($path)) {
+            $folder
+            foreach ($f in Get-ChildItem -LiteralPath $path -File -Recurse | Sort-Object FullName) {
+                "$($f.FullName)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
+            }
+        }
+    }
+}
+
+$beforeDryRun = @(Get-TwDataFingerprint) -join ';'
+$driftJson = & (Join-Path $app 'Tweaker.ps1') -DriftCheck -Json -Language en
+if ($LASTEXITCODE -or ([string]$driftJson).Trim() -notmatch '^\[') { throw 'Drift CLI' }
+foreach ($action in @(@{Apply='Recommended'}, @{Apply='sec.fileext'}, @{Revert='sec.fileext'}, @{Preset='safe'}, @{Revert='All'})) {
+    $jsonPlan = & (Join-Path $app 'Tweaker.ps1') @action -WhatIf -Json -Language en
+    if ($LASTEXITCODE -or ([string]$jsonPlan).Trim() -notmatch '^\[') { throw 'CLI dry run' }
+    $rows = @($jsonPlan | ConvertFrom-Json | ForEach-Object { $_ })
+    foreach ($row in $rows) {
+        if (-not $row.Path -or -not $row.Reboot -or $row.Id -notin $script:TwCatalog.Id -or $row.Before -ceq $row.After) { throw 'Incomplete plan' }
+    }
+}
+if ($beforeDryRun -cne (@(Get-TwDataFingerprint) -join ';')) { throw 'Dry run wrote files' }
+if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash) { throw 'Dry run changed settings' }
+'PASS CLI -DriftCheck and -WhatIf Apply/Recommended/Preset/Revert/All JSON, settings hash, logs, backups and history untouched'
+
+& {
+    $hits = @{ Write=0; Batch=0; Calls=0 }
+    function Set-TwRegValue { $hits.Write++; throw 'Write attempted' }
+    function Set-TwSvcStart { $hits.Write++; throw 'Write attempted' }
+    function Set-TwTaskState { $hits.Write++; throw 'Write attempted' }
+    function Set-TwAppRegistration { $hits.Write++; throw 'Write attempted' }
+    function Get-TwRegValue { 0 }
+    function Get-TwSvcStart { 'Manual' }
+    function Get-TwTaskState { 'Ready' }
+    function Test-TwAppxPresent { $true }
+    function Test-TwAvailable { $true }
+    function Protect-TwBatch { $hits.Batch++; throw 'Batch reached' }
+    function Invoke-TwTweakList { $hits.Write++ }
+    $probe = $valid.Clone(); $probe.Rec = $false
+    $probe.Reg = @(New-TwRegistrySpec 'HKCU:\Software\Fixture' 'Flag' 1 0)
+    $probe.Svc = @(New-TwServiceSpec 'Fixture' 'Disabled' 'Manual')
+    $probe.Task = @('\Fixture'); $probe.Appx = @('Fixture')
+    $probe.Apply = { $hits.Write++ }; $probe.Revert = { $hits.Write++ }
+    $data = @(Get-TwChangePlan @($probe) $true)
+    if (($data.Type -join ',') -ne 'Reg,Svc,Task,Appx' -or $data[0].Before -ne '0' -or $data[0].After -ne '1' -or
+        $data[1].After -ne 'Disabled' -or $data[2].After -ne 'Disabled' -or $hits.Write) { throw 'Read-only changes' }
+    $probe.Reg[0].N = 'DisableRealtimeMonitoring'
+    Assert-TwRejected { Get-TwChangePlan @($probe) $true } 'protected preview'
+    Assert-TwRejected { Get-TwChangePlan @($catById['sec.defender']) $false } 'enable-only revert'
+    function Get-TwOperations { [pscustomobject]@{ Rows = $data; Tweaks = @($probe); Enable = $true } }
+    Assert-TwRejected { Invoke-TwConfirmedPlan @{ Kind='Preset' } @($data[0]) } 'stale plan'
+    if ($hits.Batch -or $hits.Write) { throw 'Stale plan side effects' }
+    Assert-TwRejected { Invoke-TwConfirmedPlan @{ Kind='Snapshot' } $data } 'backup failure'
+    if ($hits.Batch -ne 1 -or $hits.Write) { throw 'Snapshot protection' }
+}
+'PASS preview Reg/Svc/Task/Appx, zero setter calls, Guard, stale plan and snapshot batch gates'
+
+& {
+    . (Join-Path $app 'ToolsUI.ps1')
+    $script:IsAdmin = $true
+    $SelfTest = $false
+    $counter = @{ Jobs=0; Dialogs=0; Paints=0 }
+    function Show-TwPage { $counter.Paints++ }
+    function New-TwPreviewWindow {
+        $counter.Dialogs++
+        $dialog = [pscustomobject]@{}
+        $dialog | Add-Member ScriptMethod ShowDialog { $false }
+        $dialog
+    }
+    function Start-TwJob($Title, $Code, $Vars, $OnDone) {
+        if ($Code -match 'Protect-TwBatch|Invoke-TwConfirmedPlan|Invoke-TwTweakList') { throw 'Mutation after cancel' }
+        $counter.Jobs++
+        & $OnDone ([pscustomobject]@{ Request=$Vars.TwRequest; Rows=@([pscustomobject]@{Id='sec.fileext'}) })
+    }
+    foreach ($kind in 'Apply','Revert','RevertAll','Recommended','Preset','Drift','Snapshot') {
+        Start-TwPreview @{ Kind=$kind; Ids=@('sec.fileext'); Batch=$true }
+    }
+    if ($counter.Jobs -ne 7 -or $counter.Dialogs -ne 7 -or $counter.Paints -ne 7) { throw 'Preview cancellation' }
+    $script:IsAdmin = $false
+}
+'PASS GUI cancellation on seven action paths, no second job'
+
+& {
+    $base = Join-Path $PSScriptRoot ('tw-features-' + [guid]::NewGuid().ToString('N'))
+    $savedRoot = $script:TwRoot; $savedSettings = $script:TwSettings; $savedCache = $script:TwCache
+    $savedCatalog = $script:TwCatalog
+    try {
+        [void][IO.Directory]::CreateDirectory((Join-Path $base 'config'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $base 'backups'))
+        $script:TwRoot = $base
+        Write-TwJson (Join-Path $base 'config\settings.json') @{ language='en'; checkUpdates='true'; retentionDays=-1 }
+        Initialize-TwSettings -DeferVolumes
+        if ($script:TwSettings.checkUpdates -or $script:TwSettings.retentionDays) { throw 'Opt-in defaults' }
+        $script:TwSettings.customTweaks = @('sec.fileext','perf.menudelay')
+        $profilePath = Join-Path $base 'profile.w11t.json'
+        Export-TwProfile $profilePath @('custom','privacy')
+        $profile = Import-TwProfile $profilePath
+        if ($profile.mode -ne 'custom' -or $profile.addons[0] -ne 'privacy' -or $profile.tweaks.Count -ne 2) { throw 'Profile round trip' }
+        Export-TwProfile $profilePath @('safe')
+        $safeProfile = Import-TwProfile $profilePath
+        if ($safeProfile.mode -ne 'safe' -or -not $safeProfile.tweaks.Count) { throw 'Named mode round trip' }
+        foreach ($item in 'sec.defender','sec.cloud','app.junk','game.powerthrottle','game.vrropt','game.mpo','exp.downloadsgroup','missing') {
+            $profile.tweaks = @($item); Write-TwJson $profilePath $profile
+            Assert-TwRejected { Import-TwProfile $profilePath } "forbidden $item"
+        }
+        foreach ($badProfile in @(
+            '{"schema":1,"mode":"custom","addons":[],"tweaks":"sec.fileext"}',
+            '{"schema":2,"mode":"custom","addons":[],"tweaks":["sec.fileext"]}',
+            '{"schema":1,"mode":"custom","addons":[],"tweaks":["sec.fileext","sec.fileext"]}',
+            '{"schema":1,"mode":"custom","addons":[],"tweaks":["sec.fileext"],"Apply":"test"}',
+            '{"schema":1,"mode":"safe","addons":[],"tweaks":["sec.fileext"]}',
+            '{"schema":1,"mode":"custom","addons":[],"tweaks":[{"Id":"sec.fileext"}]}',
+            '{"schema":1,"mode":"custom","mode":"safe","addons":[],"tweaks":[]}',
+            '{"schema":1,"mode":"unknown","addons":[],"tweaks":["sec.fileext"]}',
+            '{"schema":1,"mode":"laptop","addons":["esports"],"tweaks":["sec.fileext"]}'
+        )) {
+            [IO.File]::WriteAllText($profilePath,$badProfile)
+            Assert-TwRejected { Import-TwProfile $profilePath } 'profile schema'
+        }
+        $profile.tweaks = @('sec.fileext'); Write-TwJson $profilePath $profile
+        $tampered = $valid.Clone(); $tampered.Reg = @(@{ P='HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate'; N='DeferQualityUpdates' })
+        $script:TwCatalog = @($savedCatalog | Where-Object { $_.Id -ne $tampered.Id }) + @($tampered)
+        Assert-TwRejected { Import-TwProfile $profilePath } 'modified local catalog'
+        $script:TwCatalog = $savedCatalog
+        'PASS profile round trips, schema, duplicates, forbidden IDs, modes and modified catalog'
+
+        Update-TwApplied @('sec.fileext','perf.menudelay','game.mode') $true
+        $map = @{ 'sec.fileext'='Partial'; 'perf.menudelay'='Off'; 'game.mode'='NA'; 'game.mpo'='Off' }
+        $changed = @(Get-TwDrift $map)
+        if ($changed.Count -ne 2 -or 'perf.menudelay' -notin $changed -or 'sec.fileext' -notin $changed) { throw 'Drift filter' }
+        Update-TwApplied @('perf.menudelay') $false
+        $map['sec.fileext'] = 'On'
+        if (@(Get-TwDrift $map).Count) { throw 'Reverted ID is still tracked' }
+        & {
+            function Test-TwAvailable { $true }
+            function Test-TwAppxPresent { $true }
+            $t = $catById['app.junk']
+            Write-TwJson (Join-Path $script:TwBackupDir ($t.Id + '.json')) @($t.Appx[0])
+            if ((Get-TwTweakState $t) -ne 'Off') { throw 'Reinstalled package masked by record' }
+            $driftOps = @(Get-TwOperations @{ Kind='Drift'; Ids=@($t.Id) })
+            if ($driftOps[0].Rows.Count -ne 1 -or $driftOps[0].Rows[0].Path -ne $t.Appx[0]) { throw 'Drift proposed untracked Appx' }
+        }
+        $spec = Get-TwDriftTaskSpec
+        if ($spec.Arguments -notmatch ' -DriftCheck -NotifyDrift$' -or $spec.Arguments -match '-Apply|-Preset|-Revert' -or
+            $spec.Subscription -notmatch 'EventID=19' -or $spec.Subscription -notmatch 'WindowsUpdateClient') { throw 'Event task' }
+        & {
+            $calls = @{ Added=0; Removed=0; Present=$false }
+            $fake = [pscustomobject]@{}
+            $fake | Add-Member ScriptMethod Connect {}
+            $fake | Add-Member ScriptMethod GetFolder { param($name) $this }
+            $fake | Add-Member ScriptMethod NewTask {
+                param($flags)
+                $items = [pscustomobject]@{}
+                $items | Add-Member ScriptMethod Create { param($kind) @{} }
+                @{ RegistrationInfo=@{}; Settings=@{}; Principal=@{}; Triggers=$items; Actions=$items }
+            }
+            $fake | Add-Member ScriptMethod RegisterTaskDefinition {
+                param($name,$definition,$flags,$sid,$pass,$logon)
+                if ($definition.Principal.RunLevel -ne 0 -or $flags -ne 2 -or $logon -ne 3 -or $pass) { throw 'Unexpected task permissions' }
+                $calls.Added++; $calls.Present=$true
+            }
+            $fake | Add-Member ScriptMethod DeleteTask { param($name,$flags) $calls.Removed++; $calls.Present=$false }
+            function New-TwScheduler { $fake }
+            function Test-TwDriftTask { $calls.Present }
+            Set-TwDriftTask $true; Set-TwDriftTask $true; Set-TwDriftTask $false
+            if ($calls.Added -ne 1 -or $calls.Removed -ne 1) { throw 'Task opt-in toggle' }
+        }
+        'PASS applied IDs, partial drift, NA, reinstalled Appx, event 19 and mock scheduler create/delete'
+
+        & {
+            function Get-TwFixtureEvent {
+                $obj = [pscustomobject]@{}
+                $obj | Add-Member ScriptMethod ToXml { '<Event><EventData><Data Name="Ignored">123</Data><Data Name="BootTime">9876</Data></EventData></Event>' }
+                $obj
+            }
+            function Get-TwFixtureOs { [pscustomobject]@{ TotalVisibleMemorySize=8192L; FreePhysicalMemory=1024L } }
+            function Get-TwFixtureProcesses { 'one'; 'two' }
+            function Get-TwFixtureServices { [pscustomobject]@{Status='Running'}; [pscustomobject]@{Status='Stopped'} }
+            function Get-TwStartupItems { [pscustomobject]@{Enabled=$true}; [pscustomobject]@{Enabled=$false} }
+            Set-Alias -Name Get-WinEvent -Value Get-TwFixtureEvent -Scope Local
+            Set-Alias -Name Get-CimInstance -Value Get-TwFixtureOs -Scope Local
+            Set-Alias -Name Get-Process -Value Get-TwFixtureProcesses -Scope Local
+            Set-Alias -Name Get-Service -Value Get-TwFixtureServices -Scope Local
+            $tmp = Join-Path $base 'metric-temp'
+            [void][IO.Directory]::CreateDirectory($tmp)
+            [IO.File]::WriteAllText((Join-Path $tmp 'sentinel.txt'),'sample')
+            if ((Get-TwTempBytes $tmp) -ne 6) { throw 'Temp bytes' }
+            $oldTemp = $env:TEMP
+            try { $env:TEMP = $tmp; $measurement = Get-TwMetrics } finally { $env:TEMP = $oldTemp }
+            if ($measurement.BootMs -ne 9876 -or $measurement.RamBytes -ne 7MB -or $measurement.Processes -ne 2 -or
+                $measurement.RunningServices -ne 1 -or $measurement.Startup -ne 1 -or $measurement.TempBytes -ne 6) { throw 'Metrics mismatch' }
+            if (-not (Test-TwRecentUpdate)) { throw 'Update evidence' }
+            Save-TwMetrics $measurement
+            $saved = @(Get-TwMetricHistory)
+            if ($saved.Count -ne 1 -or $saved[0].BootMs -ne 9876) { throw 'Metrics persistence' }
+            function Get-TwFixtureEvent { throw 'Unavailable' }
+            if ($null -ne (Get-TwBootMs) -or (Test-TwRecentUpdate)) { throw 'Unavailable event' }
+            $measurement.BootMs = $null; $measurement.Processes = 3
+            foreach ($loc in 'ru','en') {
+                $script:TwSettings.language=$loc
+                $md = ConvertTo-TwMetricsMarkdown $saved[0] $measurement
+                if (@(Compare-TwMetrics $saved[0] $measurement).Count -ne 6 -or -not $md.Contains((Get-TwText 'metrics.share')) -or
+                    -not $md.Contains((Get-TwText 'state.na')) -or $md.Contains($tmp) -or $md -notlike '*| 2 | 3 |*') { throw 'Metric export' }
+            }
+        }
+        'PASS metrics six fields, boot event, unavailable data, Temp, JSON history and RU/EN Markdown'
+
+        & {
+            $calls = @{ Count=0; Fail=$false }
+            function Invoke-TwFixtureRequest {
+                param($Uri,$Method,[switch]$UseBasicParsing,$MaximumRedirection,$TimeoutSec,$UserAgent,$Headers,$ErrorAction)
+                $calls.Count++
+                if ($Uri -cne 'https://api.github.com/repos/example/test/releases/latest' -or $Method -ne 'Get' -or
+                    $MaximumRedirection -ne 0 -or -not $UseBasicParsing -or $TimeoutSec -gt 15) { throw 'Bad request' }
+                if ($calls.Fail) { throw 'Simulated offline' }
+                [pscustomobject]@{tag_name='v1.10.2'; html_url='https://invalid.example/ignore'}
+            }
+            Set-Alias -Name Invoke-RestMethod -Value Invoke-TwFixtureRequest -Scope Local
+            function Write-TwLog {}
+            $config = Join-Path $base 'config\app.json'
+            Write-TwJson $config @{owner='example';repo='test'}
+            $null = Invoke-TwUpdateCheck
+            if ($calls.Count) { throw 'Network without consent' }
+            $script:TwSettings.checkUpdates = $true
+            foreach ($owner in '<owner>','bad/path','bad@host','..') {
+                Write-TwJson $config @{owner=$owner;repo='test'}
+                $null = Invoke-TwUpdateCheck
+            }
+            if ($calls.Count) { throw 'Invalid endpoint' }
+            Write-TwJson $config @{owner='example';repo='test'}
+            $release = Invoke-TwUpdateCheck; $cached = Invoke-TwUpdateCheck
+            if ($calls.Count -ne 1 -or $release.Url -ne 'https://github.com/example/test/releases/tag/v1.10.2' -or
+                $cached.Url -ne $release.Url) { throw 'Release cache or URL' }
+            foreach ($tag in 'v1.0.0','v1.0.0.0','v0.9.0','v1.4.0-beta','v2.0.0/../../x','https://invalid.example') {
+                if (Get-TwReleaseInfo 'example/test' $tag) { throw 'Unsafe release link' }
+            }
+            Write-TwJson (Join-Path $script:TwHistoryDir 'github-check.json') @{ Repo='example/test'; UtcTicks=[datetime]::UtcNow.AddDays(-8).Ticks }
+            $calls.Fail = $true
+            $null = Invoke-TwUpdateCheck; $null = Invoke-TwUpdateCheck
+            if ($calls.Count -ne 2) { throw '7-day retry interval' }
+        }
+        'PASS GitHub mock only, opt-in, placeholder, endpoint, versions, link, 7-day cooldown and offline failure'
+
+        & {
+            function Get-TwRegValue { '237' }
+            function Get-TwSvcStart { 'Automatic' }
+            function Get-TwTaskState { 'Ready' }
+            function Test-TwAvailable { $true }
+            function Get-TwTweakState { 'Off' }
+            function Write-TwLog {}
+            $regItem = $catById['perf.menudelay']
+            $svcItem = $catById['svc.diagtrack']
+            $taskItem = $savedCatalog | Where-Object { $_.Task.Count -ge 2 } | Select-Object -First 1
+            $script:TwCatalog = @($regItem,$svcItem,$taskItem,$catById['sec.defender'])
+            $states = @{ 'perf.menudelay'='Off'; 'svc.diagtrack'='Partial'; 'sec.defender'='Off' }
+            $states[$taskItem.Id] = 'Partial'
+            $taskStates = @{}; $taskStates[$taskItem.Task[0]]='Disabled'; $taskStates[$taskItem.Task[1]]='Ready'
+            $script:TwSettings.activePreset = 'gaming'; $script:TwSettings.addonPresets=@('privacy')
+            foreach ($stamp in '2000-01-01_00-00-00-001','2001-01-01_00-00-00-001','2002-01-01_00-00-00-001','2003-01-01_00-00-00-001') {
+                $dir = Join-Path $script:TwBackupDir $stamp
+                [void][IO.Directory]::CreateDirectory($dir)
+                Write-TwJson (Join-Path $dir 'tweaks.json') $states
+                Write-TwJson (Join-Path $dir 'services.json') @{ DiagTrack='Manual'; dmwappushservice='Automatic' }
+                Write-TwJson (Join-Path $dir 'tasks.json') $taskStates
+                if ($stamp -notlike '2001-*') { Write-TwSnapshot $dir $script:TwCatalog $states }
+                if ($stamp -like '2000-*') { [IO.File]::WriteAllText((Join-Path $dir 'private.txt'),'keep') }
+            }
+            function Get-TwRegValue { '20' }
+            $history = @(Get-TwBackupHistory)
+            if ($history.Count -ne 4 -or $history[0].Modes[0] -ne 'gaming' -or -not $history[2].Legacy) { throw 'History index' }
+            $ops = @(Get-TwRestoreOperations $history[0].Name)
+            $rows = @(Get-TwPlanRows $ops)
+            if ($rows.Count -ne 3 -or '237' -notin $rows.After -or 'Manual' -notin $rows.After -or
+                'Disabled' -notin $rows.After -or 'sec.defender' -in $rows.Id) { throw "Restore plan $($rows.Type) $($rows.After)" }
+            $legacy = @(Get-TwPlanRows @(Get-TwRestoreOperations $history[2].Name))
+            if ('Manual' -notin $legacy.After) { throw 'Legacy backup' }
+            Assert-TwRejected { Get-TwRestoreOperations '..\outside' } 'path traversal'
+            $file = Join-Path $dir 'snapshot.json'
+            $json = Read-TwSnapshotFile $dir 'snapshot.json'
+            $json.Registry = @{ 'perf.menudelay|HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|DeferQualityUpdates'=1 }
+            Write-TwJson $file $json
+            if ('Reg' -in @(Get-TwPlanRows @(Get-TwRestoreOperations $history[0].Name)).Type) { throw 'Untrusted snapshot path' }
+            Remove-TwExpiredBackups 0
+            if (@(Get-TwBackupHistory).Count -ne 4) { throw 'Default retention removed files' }
+            [IO.File]::WriteAllText((Join-Path $history[2].Directory 'appx.txt'),'fixture')
+            [IO.File]::WriteAllText((Join-Path $history[2].Directory 'power.txt'),'fixture')
+            Remove-TwExpiredBackups 7
+            $kept = @(Get-TwBackupHistory)
+            if ($kept.Count -ne 2 -or $history[0].Name -notin $kept.Name -or $history[3].Name -notin $kept.Name) { throw 'History retention' }
+        }
+        'PASS backup modes, exact Reg/Svc/Task plan, legacy, Guard, traversal, retention and newest/foreign file safety'
+    } finally {
+        $script:TwRoot=$savedRoot; $script:TwSettings=$savedSettings; $script:TwCache=$savedCache; $script:TwCatalog=$savedCatalog
+        Set-TwDataPaths $root
+        try {
+            $resolved = [IO.Path]::GetFullPath($base)
+            if ([IO.Path]::GetDirectoryName($resolved) -ne $PSScriptRoot -or
+                [IO.Path]::GetFileName($resolved) -notmatch '^tw-features-[a-f0-9]{32}$' -or
+                -not (Test-TwPlainFolder $resolved)) { throw 'Unsafe feature fixture teardown' }
+            $null = Get-TwTreeStats $resolved
+            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+        } catch { Write-Warning $_.Exception.Message; throw }
+    }
+}

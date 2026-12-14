@@ -11,6 +11,8 @@ FILES = [
     "CHANGELOG.md", ".github/ISSUE_TEMPLATE/bug_report.md",
     "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
     "app/Presets.ps1", "app/Repair.ps1", "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
+    "app/Changes.ps1", "app/Metrics.ps1", "app/Profiles.ps1", "app/History.ps1", "app/Options.ps1",
+    "app/Refresh.ps1", "app/ToolsUI.ps1", "config/app.json", "docs/Myths.md",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
 ]
 parser = argparse.ArgumentParser()
@@ -78,7 +80,11 @@ application = "\n".join(v for k, v in data.items() if k.startswith(("app/", "con
 non_repair = "\n".join(v for k, v in data.items() if k.startswith(("app/", "config/")) and k != "app/Repair.ps1")
 check(not re.search(r"(?i)(?<![a-z])(?:[de]:[\\/]|c:[\\/]users[\\/])|RTX 4050|ASUS TUF|GameModeX|Mem Reduct", application),
       "machine-specific reference")
-check(not re.search(r"(?i)\b(Invoke-WebRequest|Invoke-RestMethod|DownloadFile|DownloadString|winget|Invoke-Expression)\b", application),
+release_call = 'Invoke-RestMethod -Uri $uri -Method Get -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 10'
+check(sources["app/Options.ps1"].count(release_call) == 1 and
+      application.count('https://api.github.com/repos/$repo/releases/latest') == 1, "release check")
+check(not re.search(r"(?i)\b(Invoke-WebRequest|Invoke-RestMethod|DownloadFile|DownloadString|winget|Invoke-Expression)\b",
+                    application.replace(release_call, "", 1)),
       "network or external script invocation")
 check(not re.search(r"(?i)Disable\w+\s+\$true|MAPSReporting\s+Disabled|sec\.uacoff|Remove-AppxProvisionedPackage|Set-Service[^\n]*(wuauserv|bits)[^\n]*Disabled", application),
       "unsafe action")
@@ -109,7 +115,7 @@ print(f"PASS RU/EN ({len(ru)} keys per language, {len(used)} used)")
 xml = ElementTree.fromstring(data["app/UI.xaml"])
 attr = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
 controls = {e.attrib[attr] for e in xml.iter() if attr in e.attrib}
-refs = set(re.findall(r"\$ui\.(\w+)", sources["app/Tweaker.ps1"]))
+refs = set(re.findall(r"\$ui\.(\w+)", sources["app/Tweaker.ps1"] + sources["app/ToolsUI.ps1"]))
 check(refs <= controls, "missing XAML controls " + str(refs - controls))
 print(f"PASS XML and named controls ({len(refs)} referenced)")
 
@@ -118,7 +124,7 @@ for name in ("Catalog", "Cleanup", "Mover", "Repair"):
     check(ids and len(ids) == len(set(ids)), "IDs in " + name)
     print(f"PASS {name} ({len(ids)} unique IDs)")
 ignored = set(data[".gitignore"].splitlines())
-check({"backups/", "logs/", "config/moves.json", "config/settings.json", "*.log", "*.tw-bak",
+check({"backups/", "logs/", "history/", "*.w11t.json", "config/moves.json", "config/settings.json", "*.log", "*.tw-bak",
        "Thumbs.db", "desktop.ini"} <= ignored, "missing exclusions")
 for pattern in ("*.ps1", "*.psm1", "*.bat", "*.cmd", "*.xaml", "*.md", "*.cfg", "*.json"):
     check(pattern + " text eol=crlf" in data[".gitattributes"], "missing eol for " + pattern)

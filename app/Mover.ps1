@@ -23,7 +23,8 @@ $script:TwMoves = @(
        Desc = (Get-TwText 'move.cdpr.desc') }
     @{ Id = 'storevol'; Rec = $false; Kind = 'Setting'; Name = (Get-TwText 'move.storevol.name')
        Desc = (Get-TwText 'move.storevol.desc')
-       Available = { [bool](Get-Command Get-AppxDefaultVolume -ErrorAction SilentlyContinue) } }
+       Available = { if ($script:TwCache.ContainsKey('AppxVolume')) { return $script:TwCache.AppxVolume }
+                     [bool](Get-Command Get-AppxDefaultVolume -ErrorAction SilentlyContinue) } }
     @{ Id = 'npmcache'; Rec = $false; Kind = 'Setting'; Name = (Get-TwText 'move.npmcache.name')
        Desc = (Get-TwText 'move.npmcache.desc')
        Available = { [bool](Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue) } }

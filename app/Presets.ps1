@@ -215,6 +215,7 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
         try { $null = Get-TwText $p.Name } catch { $errors += "PRESET: missing lang $($p.Name)" }
         try { $null = Get-TwText $p.Desc } catch { $errors += "PRESET: missing lang $($p.Desc)" }
     }
+    $referenced = @{}
     foreach ($p in $Presets) {
         foreach ($cid in @($p.Conflicts)) {
             if (-not $presetIds.ContainsKey($cid) -or $cid -eq $p.Id) {
@@ -222,7 +223,6 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
             }
         }
         $seen = @{}
-        $referenced = @()
         $tweakList = if ($p.Id -eq 'custom') { @(Get-TwPresetTweaks $p) } else { @($p.Tweaks) }
         foreach ($tid in $tweakList) {
             if ($seen.ContainsKey($tid)) { $errors += "PRESET: duplicate tweak $($p.Id) $tid"; continue }
@@ -235,7 +235,7 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
             if ($t.Risk -eq 'Security' -or $t.EnableOnly) {
                 $errors += "PRESET: security tweak $($p.Id) $tid"
             }
-            if ($t.ConfirmOnly -or $t.Appx) {
+            if ($t.NoPreset -or $t.ConfirmOnly -or $t.Appx) {
                 $errors += "PRESET: manual/appx tweak $($p.Id) $tid"
             }
             if ($p.Id -eq 'safe' -and $t.Risk -ne 'Safe') {
@@ -247,12 +247,11 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
             if ($p.Id -eq 'work' -and $tid -in 'svc.spooler', 'svc.wsearch', 'app.onedrive', 'app.phonelink') {
                 $errors += "PRESET: forbidden work tweak $tid"
             }
-            $referenced += $t
+            $referenced[$tid] = $t
         }
-        if ($referenced.Count) {
-            $guardErrors = @(Test-TwCatalog $referenced)
-            foreach ($ge in $guardErrors) { $errors += "PRESET: $($p.Id) $ge" }
-        }
+    }
+    if ($referenced.Count) {
+        foreach ($ge in Test-TwCatalog @($referenced.Values)) { $errors += "PRESET: $ge" }
     }
     return $errors
 }
@@ -328,7 +327,7 @@ function Resolve-TwPresetSelection {
             $seenTweaks[$tid] = $true
             if (-not $catById.ContainsKey($tid)) { continue }
             $t = $catById[$tid]
-            if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx) { continue }
+            if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.NoPreset -or $t.ConfirmOnly -or $t.Appx) { continue }
             $allValid.Add($t)
             $isAvailable = $true
             if (-not $IncludeUnavailable) {

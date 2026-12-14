@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Remove quality-update deferral from Guard's allowlist. Keep MPO, VRR and Downloads grouping manual-only and document their limits in [Myths](docs/Myths.md).
+- Measure refresh phases with Stopwatch. Use a lightweight first frame and overlap package and task discovery with catalog, hardware and protection checks.
+- Preview individual and batch changes, including mode selection, the wizard, drift repair and snapshot restore. Compare the plan again before writing. Add read-only CLI -WhatIf for -Apply, -Preset and -Revert with optional JSON.
+- Add Results with local boot, memory, process, service, startup and Temp snapshots. Compare any two samples and export an aggregate Markdown table.
+- Track successful changes and show drift at startup. Offer an optional current-user Task Scheduler notification after Windows Update. Repairs always require review.
+- Share the selected mode, add-ons and tweak IDs as .w11t.json. Validate schema, conflicts, the local catalog and Guard before staging imports.
+- List dated backup modes and restore catalog settings through a protected batch. Never execute exported registry files. Legacy backups use recorded states and defaults where precise values are unavailable.
+- Add optional retention in days, off by default. Keep the newest backup, incomplete legacy backups and directories with unrelated files.
+- Add an opt-in GitHub release check, disabled by default. Configure owner and repo in config/app.json. Only release metadata is requested, at most once per seven days. No automatic download or installation.
+- Test dry runs, hostile profiles, drift, metrics, snapshot recovery and retention in isolated fixtures. Simulate GitHub and Task Scheduler without network or system changes.
+
 - Protect the relocation hierarchy with explicit NTFS permissions. Copy security with robocopy, compare DACLs down to individual files and refuse broad write grants before creating a junction.
 - Remove the shared Windows Temp cleanup option. Check paths and delete by verified file handle while holding parent directories open. Leave empty folders in place.
 - Paint the main WPF window before loading translations, the catalog, page resources or Steam detection. Read packages and scheduled tasks alongside the protection checks.

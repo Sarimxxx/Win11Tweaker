@@ -1,4 +1,6 @@
 backups/
+history/
+*.w11t.json
 logs/
 config/moves.json
 config/settings.json
