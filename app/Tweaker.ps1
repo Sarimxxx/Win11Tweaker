@@ -68,6 +68,7 @@ try {
         . (Join-Path $AppDir 'Catalog.ps1')
         $issues = @(Test-TwCatalog $script:TwCatalog)
         if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
+        Sync-TwCustomTweaks $script:TwCatalog
     }
     . (Join-Path $AppDir 'Presets.ps1')
     if (-not $startGui) {
@@ -76,6 +77,7 @@ try {
     }
     . (Join-Path $AppDir 'Cleanup.ps1')
     . (Join-Path $AppDir 'Mover.ps1')
+    . (Join-Path $AppDir 'Repair.ps1')
 } catch {
     if ($startGui) { $win.Close() }
     if (-not ($readOnly -or $changes -or $args.Count)) {
@@ -265,6 +267,13 @@ $script:CleanSize = @{}
 $script:MoveSize  = @{}
 $script:CleanSel  = @{}; foreach ($c in $script:TwCleanup) { $script:CleanSel[$c.Id] = [bool]$c.Rec }
 $script:MoveSel   = @{}
+$script:RepairResults = @{}
+$script:JobCancel = $null
+$script:FilterImpact = 'All'
+$script:FilterRisk   = 'All'
+$script:FilterOs     = 'All'
+$script:FilterReboot = 'All'
+$script:SortOrder    = 'Default'
 
 # ------------------------------------------------------------ помощники UI
 function Get-TwBrush([string]$Hex) { $script:Bc.ConvertFromString($Hex) }
@@ -317,18 +326,24 @@ function Show-TwMessage([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 
 }
 
 # ------------------------------------------------------------ фоновые задания
-function Set-TwBusy([bool]$Busy, [string]$Text = '') {
+function Set-TwBusy([bool]$Busy, [string]$Text = '', [bool]$Cancellable = $false) {
     $ui.LanguageButton.IsEnabled = -not $Busy
     $ui.BtnRefresh.IsEnabled = -not $Busy
     $ui.BtnApplyRec.IsEnabled = (-not $Busy) -and $script:IsAdmin -and [bool]$script:State
     $ui.BtnRevertAll.IsEnabled = (-not $Busy) -and $script:IsAdmin -and [bool]$script:State
     $ui.ContentHost.IsEnabled = (-not $Busy) -and [bool]$script:State
+    if ($ui.BtnCancelJob) {
+        $ui.BtnCancelJob.Visibility = if ($Busy -and $Cancellable) { 'Visible' } else { 'Collapsed' }
+        $ui.BtnCancelJob.IsEnabled = ($Busy -and $Cancellable)
+    }
     if ($Busy) { $ui.StatusText.Text = "⏳ $Text…"; $ui.Progress.IsIndeterminate = $true }
     else { $ui.StatusText.Text = (Get-TwText 'ready'); $ui.Progress.IsIndeterminate = $false; $ui.Progress.Value = 0 }
 }
 
-function Start-TwJob([string]$Title, [string]$Code, [hashtable]$Vars = @{}, [scriptblock]$OnDone = $null) {
+function Start-TwJob([string]$Title, [string]$Code, [hashtable]$Vars = @{}, [scriptblock]$OnDone = $null, [switch]$Cancellable) {
     if ($script:Job) { [void](Show-TwMessage (Get-TwText 'tools.wait')); return }
+    if ($script:JobCancel) { try { $script:JobCancel.Dispose() } catch {}; $script:JobCancel = $null }
+    $script:JobCancel = [System.Threading.CancellationTokenSource]::new()
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass
     $rs = [runspacefactory]::CreateRunspace($iss)
@@ -337,6 +352,7 @@ function Start-TwJob([string]$Title, [string]$Code, [hashtable]$Vars = @{}, [scr
     $rs.SessionStateProxy.SetVariable('TwSessionSettings', $script:TwSettings)
     $rs.SessionStateProxy.SetVariable('TwSessionRoot', $script:TwDataRoot)
     $rs.SessionStateProxy.SetVariable('TwAppDir', $AppDir)
+    $rs.SessionStateProxy.SetVariable('TwCancelToken', $script:JobCancel.Token)
     if (-not $SelfTest) { $rs.SessionStateProxy.SetVariable('TwLogPath', $script:GuiLog) }
     $rs.SessionStateProxy.SetVariable('TwSystemInfo', $script:TwSystemInfo)
     foreach ($k in $Vars.Keys) { $rs.SessionStateProxy.SetVariable($k, $Vars[$k]) }
@@ -346,9 +362,11 @@ function Start-TwJob([string]$Title, [string]$Code, [hashtable]$Vars = @{}, [scr
 $script:TwSettings = $TwSessionSettings
 Set-TwDataPaths $TwSessionRoot
 . (Join-Path $TwAppDir 'Catalog.ps1')
+Sync-TwCustomTweaks $script:TwCatalog
 . (Join-Path $TwAppDir 'Presets.ps1')
 . (Join-Path $TwAppDir 'Cleanup.ps1')
 . (Join-Path $TwAppDir 'Mover.ps1')
+. (Join-Path $TwAppDir 'Repair.ps1')
 Set-TwLog -File $TwLogPath -Queue $TwQueue
 $issues = @(Test-TwCatalog $script:TwCatalog)
 if ($issues.Count) { throw ($issues -join ', ') }
@@ -358,7 +376,7 @@ if ($presetIssues.Count) { throw ($presetIssues -join ', ') }
     $boot += [Environment]::NewLine
     $null = $ps.AddScript($boot + $Code, $false)
     $script:Job = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); OnDone = $OnDone; Title = $Title }
-    if ($ui) { Set-TwBusy $true $Title }
+    if ($ui) { Set-TwBusy $true $Title ([bool]$Cancellable) }
 }
 
 $script:StatusCode = @'
@@ -392,7 +410,9 @@ $script:TwSettings = [ordered]@{
     activePreset = [string]$TwSessionSettings.activePreset
     addonPresets = @($TwSessionSettings.addonPresets)
     customTweaks = @($TwSessionSettings.customTweaks)
+    powerThrottleExe = [string]$TwSessionSettings.powerThrottleExe
 }
+Sync-TwCustomTweaks $script:TwCatalog
 foreach ($t in $script:TwCatalog) {
     if (-not $tw.ContainsKey($t.Id)) { $tw[$t.Id] = Get-TwTweakState $t }
 }
@@ -405,7 +425,9 @@ $suggestion = Get-TwPresetSuggestion -SystemInfo $sysInfo -GamingApps $gamingApp
 $display = foreach ($item in $script:TwCatalog) {
     [pscustomobject]@{
         Id = $item.Id; Cat = $item.Cat; Name = $item.Name; Desc = $item.Desc; Why = $item.Why; Tags = $item.Tags
-        Rec = $item.Rec; Risk = $item.Risk; Reboot = $item.Reboot; EnableOnly = $item.EnableOnly; Appx = $item.Appx
+        Rec = $item.Rec; Risk = $item.Risk; Reboot = $item.Reboot; Impact = $item.Impact
+        Os = $item.Os; MinBuild = $item.MinBuild; MaxBuild = $item.MaxBuild
+        EnableOnly = [bool]$item.EnableOnly; ConfirmOnly = [bool]$item.ConfirmOnly; Appx = $item.Appx
     }
 }
 [pscustomobject]@{
@@ -435,6 +457,7 @@ function Update-TwState {
             return
         }
         $script:TwCatalog = $r.Catalog
+        Sync-TwCustomTweaks $script:TwCatalog
         $script:TwCategories = $r.Categories
         $script:TwSystemInfo = $r.Sys
         $script:State = $r
@@ -473,10 +496,53 @@ function Update-TwDisk {
 function Get-TwItemState([string]$Id) { if ($script:State) { return $script:State.Tweaks[$Id] } return $null }
 
 # ------------------------------------------------------------ страницы
+function New-TwWhyToolTip($Item) {
+    $tip = [Windows.Controls.ToolTip]::new()
+    $sp = [Windows.Controls.StackPanel]::new()
+    $sp.MaxWidth = 460
+    $whyLine = '{0} {1}' -f (Get-TwText 'filter.whyPrefix'), ([string]$Item.Why)
+    [void]$sp.Children.Add((New-TwTextBlock $whyLine 12.5 '#E7E9EE'))
+    if ($Item.PSObject.Properties['Impact'] -or ($Item -is [hashtable] -and $Item.ContainsKey('Impact'))) {
+        if ($Item.Impact -and $Item.Risk -and $Item.Os -and $Item.Reboot) {
+            $meta = '{0}  ·  {1}: {2}  ·  {3}: {4}  ·  OS: {5}' -f $Item.Id,
+                (Get-TwText 'filter.impactLabel'), (Get-TwText ('impact.' + $Item.Impact)),
+                (Get-TwText 'filter.riskLabel'), (Get-TwText ('risk.' + $Item.Risk)), $Item.Os
+            $mt = New-TwTextBlock $meta 11 '#8A93A5'
+            $mt.Margin = New-TwThickness 0 4 0 0
+            [void]$sp.Children.Add($mt)
+        }
+    }
+    $tip.Content = $sp
+    return $tip
+}
+
+function Set-TwElementWhy($Element, $Item) {
+    if (-not $Element -or -not $Item -or -not $Item.Why) { return }
+    $Element.ToolTip = New-TwWhyToolTip $Item
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($Element, $true)
+    [Windows.Controls.ToolTipService]::SetShowDuration($Element, 20000)
+}
+
+function Select-TwThrottleExe {
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Filter = 'Applications (*.exe)|*.exe'
+    $dlg.Title = Get-TwText 'game.powerthrottle.pickTitle'
+    if ($script:TwSettings.powerThrottleExe -and (Test-Path -LiteralPath $script:TwSettings.powerThrottleExe -PathType Leaf)) {
+        $dlg.InitialDirectory = Split-Path -Parent $script:TwSettings.powerThrottleExe
+        $dlg.FileName = Split-Path -Leaf $script:TwSettings.powerThrottleExe
+    }
+    if ($dlg.ShowDialog($win) -ne $true -or -not $dlg.FileName) { return $false }
+    $script:TwSettings.powerThrottleExe = $dlg.FileName
+    if (-not $SelfTest) {
+        try { Save-TwSettings } catch { Write-TwLog ((Get-TwText 'settings.write') -f $_.Exception.Message) 'WARN' }
+    }
+    return $true
+}
+
 function New-TwTweakRow($t) {
     $state = Get-TwItemState $t.Id
     $card = New-TwCard; $g = New-TwGrid3
-    $card.ToolTip = $t.Why
+    Set-TwElementWhy $card $t
     $cb = New-Object Windows.Controls.CheckBox
     $cb.Style = $win.FindResource('Switch'); $cb.VerticalAlignment = 'Center'; $cb.Margin = New-TwThickness 0 0 16 0; $cb.Tag = $t.Id
     switch ($state) {
@@ -491,11 +557,26 @@ function New-TwTweakRow($t) {
 
     $txt = [Windows.Controls.StackPanel]::new()
     $name = New-TwTextBlock $t.Name 14 '#F2F4F8' 'SemiBold'
-    $desc = New-TwTextBlock $t.Desc 12 '#8A93A5'; $desc.Margin = New-TwThickness 0 3 0 0
+    $descText = $t.Desc
+    if ($t.Id -eq 'game.powerthrottle' -and $script:TwSettings.powerThrottleExe) {
+        $descText += '  [' + (Split-Path -Leaf $script:TwSettings.powerThrottleExe) + ']'
+    }
+    $desc = New-TwTextBlock $descText 12 '#8A93A5'; $desc.Margin = New-TwThickness 0 3 0 0
     [void]$txt.Children.Add($name); [void]$txt.Children.Add($desc)
     [Windows.Controls.Grid]::SetColumn($txt, 1); [void]$g.Children.Add($txt)
 
     $right = [Windows.Controls.StackPanel]::new(); $right.Orientation = 'Horizontal'; $right.Margin = New-TwThickness 12 0 0 0; $right.VerticalAlignment = 'Center'
+    if ($t.Id -eq 'game.powerthrottle') {
+        $btnExe = New-TwButton (Get-TwText 'game.powerthrottle.pick') 'Btn'
+        $btnExe.Padding = New-TwThickness 9 4 9 4; $btnExe.FontSize = 11.5; $btnExe.IsEnabled = $script:IsAdmin
+        $btnExe.Add_Click({
+            if (Select-TwThrottleExe) { Update-TwState }
+        })
+        [void]$right.Children.Add($btnExe)
+    }
+    if ($t.Impact) {
+        [void]$right.Children.Add((New-TwBadge (Get-TwText ('impact.' + $t.Impact)) '#182030' '#9DB2D8'))
+    }
     if ($t.Rec) { [void]$right.Children.Add((New-TwBadge (Get-TwText 'badge.rec') '#1A2742' '#8FB3FF')) }
     switch ($t.Reboot) {
         'Logoff'   { [void]$right.Children.Add((New-TwBadge (Get-TwText 'badge.logoff') '#2B2440' '#C3A8FF')) }
@@ -508,7 +589,7 @@ function New-TwTweakRow($t) {
     }
     $st = switch ($state) { 'On' { New-TwTextBlock (Get-TwText 'state.on') 12 '#6FD08C' -NoWrap } 'Partial' { New-TwTextBlock (Get-TwText 'state.partial') 12 '#F3C46B' -NoWrap }
                             'Off' { New-TwTextBlock (Get-TwText 'state.off') 12 '#5D6678' -NoWrap } 'NA' { New-TwTextBlock (Get-TwText 'state.na') 12 '#5D6678' -NoWrap } default { New-TwTextBlock '…' 12 '#5D6678' -NoWrap } }
-    $st.Margin = New-TwThickness 12 0 0 0; $st.Width = 100; $st.TextAlignment = 'Right'; $st.VerticalAlignment = 'Center'
+    $st.Margin = New-TwThickness 12 0 0 0; $st.Width = 92; $st.TextAlignment = 'Right'; $st.VerticalAlignment = 'Center'
     [void]$right.Children.Add($st)
     [Windows.Controls.Grid]::SetColumn($right, 2); [void]$g.Children.Add($right)
     $card.Child = $g
@@ -518,40 +599,182 @@ function New-TwTweakRow($t) {
 function Invoke-TwToggle($cb) {
     $t = $script:TwCatalog | Where-Object { $_.Id -eq $cb.Tag } | Select-Object -First 1
     $enable = ($cb.IsChecked -eq $true)
+    if ($t.Id -eq 'game.powerthrottle' -and $enable -and (-not $script:TwSettings.powerThrottleExe -or -not (Test-Path -LiteralPath $script:TwSettings.powerThrottleExe -PathType Leaf))) {
+        if (-not (Select-TwThrottleExe)) { Show-TwPage $script:Page; return }
+    }
     $ask = $null
     if ($t.Appx -and $enable) {
         $ask = (Get-TwText 'ask.remove') + [Environment]::NewLine + ($t.Appx -join [Environment]::NewLine)
-    } elseif ($t.Risk -in 'Caution', 'Security' -and $enable) {
+    } elseif (($t.ConfirmOnly -or $t.Risk -in 'Caution', 'Security') -and $enable) {
         $ask = ((Get-TwText 'ask.apply') -f $t.Name) + [Environment]::NewLine + $t.Desc
     }
     if ($ask -and (Show-TwMessage $ask 'YesNo' 'Warning') -ne 'Yes') { Show-TwPage $script:Page; return }
     Start-TwJob $t.Name '$t = $script:TwCatalog | Where-Object { $_.Id -eq $TwId } | Select-Object -First 1; if ($t.Appx) { Protect-TwBatch $script:TwCatalog }; $null = Invoke-TwTweakList @($t) $TwEnable' @{ TwId = $t.Id; TwEnable = $enable } { Update-TwState }
 }
 
+function Select-TwTweaks {
+    param(
+        [object[]]$Items,
+        [string]$Query = '',
+        [string]$Impact = 'All',
+        [string]$Risk = 'All',
+        [string]$Os = 'All',
+        [string]$Reboot = 'All',
+        [string]$Sort = 'Default',
+        [hashtable]$StateMap = $null
+    )
+    $tokens = @($Query.Trim() -split '\s+' | Where-Object { $_ })
+    $riskOrder = @{ Safe = 1; Explorer = 2; Reboot = 3; Caution = 4; Security = 5 }
+    $stateOrder = @{ On = 1; Partial = 2; Off = 3; NA = 4 }
+    $indexed = New-Object System.Collections.Generic.List[object]
+    $idx = 0
+    foreach ($t in @($Items)) {
+        $idx++
+        if (-not $t) { continue }
+        $st = if ($null -ne $StateMap -and $StateMap.ContainsKey($t.Id)) { $StateMap[$t.Id] } else { Get-TwItemState $t.Id }
+        if ($Impact -ne 'All' -and $t.Impact -ne $Impact) { continue }
+        if ($Risk -ne 'All' -and $t.Risk -ne $Risk) { continue }
+        if ($Reboot -ne 'All' -and $t.Reboot -ne $Reboot) { continue }
+        if ($Os -ne 'All') {
+            if ($Os -eq 'Available') { if ($st -eq 'NA') { continue } }
+            elseif ($t.Os -ne $Os) { continue }
+        }
+        if ($tokens.Count -gt 0) {
+            $catText = if ($script:TwCategories -and $t.Cat -and $script:TwCategories.Contains($t.Cat)) { $script:TwCategories[$t.Cat] } else { [string]$t.Cat }
+            $haystack = @($t.Name, $t.Desc, $t.Id, $t.Why, ($t.Tags -join ' '), $catText, $t.Impact, $t.Risk, $t.Os, $t.Reboot) -join ' '
+            $allMatch = $true
+            foreach ($tk in $tokens) {
+                if ($haystack.IndexOf($tk, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $allMatch = $false; break }
+            }
+            if (-not $allMatch) { continue }
+        }
+        $rRank = if ($t.Risk -and $riskOrder.ContainsKey($t.Risk)) { $riskOrder[$t.Risk] } else { 9 }
+        $sRank = if ($st -and $stateOrder.ContainsKey($st)) { $stateOrder[$st] } else { 9 }
+        $indexed.Add([pscustomobject]@{
+            Item = $t; Index = $idx; RecRank = $(if ($t.Rec) { 0 } else { 1 })
+            RiskRank = $rRank; StateRank = $sRank; Name = [string]$t.Name
+        })
+    }
+    $sorted = switch ($Sort) {
+        'RecFirst' { $indexed | Sort-Object RecRank, Index }
+        'NameAsc'  { $indexed | Sort-Object Name, Index }
+        'RiskAsc'  { $indexed | Sort-Object RiskRank, Name, Index }
+        'StateOn'  { $indexed | Sort-Object StateRank, Name, Index }
+        default    { $indexed | Sort-Object Index }
+    }
+    return @(foreach ($entry in $sorted) { $entry.Item })
+}
+
+function New-TwFilterCombo([string]$Current, [object[]]$Options, [scriptblock]$OnChange) {
+    $cb = New-Object Windows.Controls.ComboBox
+    $cb.Margin = New-TwThickness 0 2 8 2
+    $cb.Padding = New-TwThickness 7 4 7 4
+    $cb.FontSize = 12
+    $cb.MinWidth = 118
+    foreach ($opt in $Options) {
+        $ci = New-Object Windows.Controls.ComboBoxItem
+        $ci.Tag = $opt[0]
+        $ci.Content = $opt[1]
+        [void]$cb.Items.Add($ci)
+        if ($opt[0] -eq $Current) { $cb.SelectedItem = $ci }
+    }
+    if (-not $cb.SelectedItem -and $cb.Items.Count -gt 0) { $cb.SelectedIndex = 0 }
+    $cb.Add_SelectionChanged($OnChange)
+    return $cb
+}
+
+function New-TwFilterBar {
+    $wrap = New-Object Windows.Controls.WrapPanel
+    $wrap.Orientation = 'Horizontal'
+    $wrap.Margin = New-TwThickness 0 0 0 10
+
+    $impOpts = @(
+        @('All', (Get-TwText 'filter.impact.all')),
+        @('FPS', (Get-TwText 'impact.FPS')), @('Latency', (Get-TwText 'impact.Latency')),
+        @('Responsiveness', (Get-TwText 'impact.Responsiveness')), @('Privacy', (Get-TwText 'impact.Privacy')),
+        @('Cleanliness', (Get-TwText 'impact.Cleanliness')), @('Battery', (Get-TwText 'impact.Battery')),
+        @('Comfort', (Get-TwText 'impact.Comfort'))
+    )
+    $riskOpts = @(
+        @('All', (Get-TwText 'filter.risk.all')),
+        @('Safe', (Get-TwText 'risk.Safe')), @('Explorer', (Get-TwText 'risk.Explorer')),
+        @('Reboot', (Get-TwText 'risk.Reboot')), @('Caution', (Get-TwText 'risk.Caution')),
+        @('Security', (Get-TwText 'risk.Security'))
+    )
+    $osOpts = @(
+        @('All', (Get-TwText 'filter.os.all')), @('Available', (Get-TwText 'filter.os.avail')),
+        @('Win11', 'Win11'), @('Win10', 'Win10'), @('Any', (Get-TwText 'filter.os.any'))
+    )
+    $rebOpts = @(
+        @('All', (Get-TwText 'filter.reboot.all')), @('None', (Get-TwText 'filter.reboot.none')),
+        @('Explorer', (Get-TwText 'badge.explorer')), @('Logoff', (Get-TwText 'badge.logoff')),
+        @('Reboot', (Get-TwText 'badge.restart'))
+    )
+    $sortOpts = @(
+        @('Default', (Get-TwText 'sort.default')), @('RecFirst', (Get-TwText 'sort.rec')),
+        @('NameAsc', (Get-TwText 'sort.name')), @('RiskAsc', (Get-TwText 'sort.risk')),
+        @('StateOn', (Get-TwText 'sort.state'))
+    )
+
+    [void]$wrap.Children.Add((New-TwFilterCombo $script:FilterImpact $impOpts { param($s, $e) if ($s.SelectedItem -and $script:FilterImpact -ne $s.SelectedItem.Tag) { $script:FilterImpact = [string]$s.SelectedItem.Tag; Show-TwPage $script:Page } }))
+    [void]$wrap.Children.Add((New-TwFilterCombo $script:FilterRisk $riskOpts { param($s, $e) if ($s.SelectedItem -and $script:FilterRisk -ne $s.SelectedItem.Tag) { $script:FilterRisk = [string]$s.SelectedItem.Tag; Show-TwPage $script:Page } }))
+    [void]$wrap.Children.Add((New-TwFilterCombo $script:FilterOs $osOpts { param($s, $e) if ($s.SelectedItem -and $script:FilterOs -ne $s.SelectedItem.Tag) { $script:FilterOs = [string]$s.SelectedItem.Tag; Show-TwPage $script:Page } }))
+    [void]$wrap.Children.Add((New-TwFilterCombo $script:FilterReboot $rebOpts { param($s, $e) if ($s.SelectedItem -and $script:FilterReboot -ne $s.SelectedItem.Tag) { $script:FilterReboot = [string]$s.SelectedItem.Tag; Show-TwPage $script:Page } }))
+    [void]$wrap.Children.Add((New-TwFilterCombo $script:SortOrder $sortOpts { param($s, $e) if ($s.SelectedItem -and $script:SortOrder -ne $s.SelectedItem.Tag) { $script:SortOrder = [string]$s.SelectedItem.Tag; Show-TwPage $script:Page } }))
+
+    if ($script:FilterImpact -ne 'All' -or $script:FilterRisk -ne 'All' -or $script:FilterOs -ne 'All' -or $script:FilterReboot -ne 'All' -or $script:SortOrder -ne 'Default') {
+        $btnRst = New-TwButton (Get-TwText 'filter.reset') 'Btn'
+        $btnRst.Padding = New-TwThickness 10 4 10 4; $btnRst.FontSize = 12; $btnRst.Margin = New-TwThickness 0 2 0 2
+        $btnRst.Add_Click({
+            $script:FilterImpact = 'All'; $script:FilterRisk = 'All'; $script:FilterOs = 'All'
+            $script:FilterReboot = 'All'; $script:SortOrder = 'Default'
+            Show-TwPage $script:Page
+        })
+        [void]$wrap.Children.Add($btnRst)
+    }
+    return $wrap
+}
+
 function Show-TwCategory([string]$Key) {
-    $items = @($script:TwCatalog | Where-Object { $_.Cat -eq $Key })
+    $allItems = @($script:TwCatalog | Where-Object { $_.Cat -eq $Key })
+    $filtered = @(Select-TwTweaks -Items $allItems -Impact $script:FilterImpact -Risk $script:FilterRisk -Os $script:FilterOs -Reboot $script:FilterReboot -Sort $script:SortOrder)
     $ui.PageTitle.Text = $script:TwCategories[$Key]
-    $on = if ($script:State) { @($items | Where-Object { (Get-TwItemState $_.Id) -eq 'On' }).Count } else { '…' }
-    $ui.PageHint.Text = (Get-TwText 'section.hint') -f $on, $items.Count
+    $on = if ($script:State) { @($allItems | Where-Object { (Get-TwItemState $_.Id) -eq 'On' }).Count } else { '…' }
+    $hint = (Get-TwText 'section.hint') -f $on, $allItems.Count
+    if ($filtered.Count -ne $allItems.Count) {
+        $hint += '  ·  ' + ((Get-TwText 'filter.shown') -f $filtered.Count, $allItems.Count)
+    }
+    $ui.PageHint.Text = $hint
     if ($script:IsAdmin) {
         $b = New-TwButton (Get-TwText 'section.apply') 'Btn'; $b.Margin = New-TwThickness 0 0 0 0; $b.Tag = $Key
         $b.Add_Click({ param($s, $e) Invoke-TwRecommendedPrompt $s.Tag })
         Add-TwContent (New-TwRow @($b))
     }
-    foreach ($t in $items) { Add-TwContent (New-TwTweakRow $t) }
+    Add-TwContent (New-TwFilterBar)
+    if (-not $filtered.Count) {
+        Add-TwContent (New-TwTextBlock (Get-TwText 'filter.empty') 13 '#8A93A5')
+        return
+    }
+    foreach ($t in $filtered) { Add-TwContent (New-TwTweakRow $t) }
 }
 
 function Show-TwSearch {
     $q = $ui.SearchBox.Text.Trim()
-    $ui.PageTitle.Text = (Get-TwText 'section.search') -f $q
-    $hits = @($script:TwCatalog | Where-Object {
-        $text = @($_.Name, $_.Desc, $_.Id, $_.Why, ($_.Tags -join ' ')) -join ' '
-        $text.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0
-    })
+    $ui.PageTitle.Text = if ($q) { (Get-TwText 'section.search') -f $q } else { Get-TwText 'filter.allTitle' }
+    $hits = @(Select-TwTweaks -Items $script:TwCatalog -Query $q -Impact $script:FilterImpact -Risk $script:FilterRisk -Os $script:FilterOs -Reboot $script:FilterReboot -Sort $script:SortOrder)
     $ui.PageHint.Text = (Get-TwText 'section.found') -f $hits.Count
-    foreach ($grp in ($hits | Group-Object { $_.Cat })) {
-        Add-TwHeader ($script:TwCategories[$grp.Name].ToUpper())
-        foreach ($t in $grp.Group) { Add-TwContent (New-TwTweakRow $t) }
+    Add-TwContent (New-TwFilterBar)
+    if (-not $hits.Count) {
+        Add-TwContent (New-TwTextBlock (Get-TwText 'filter.empty') 13 '#8A93A5')
+        return
+    }
+    if ($script:SortOrder -ne 'Default') {
+        foreach ($t in $hits) { Add-TwContent (New-TwTweakRow $t) }
+    } else {
+        foreach ($grp in ($hits | Group-Object { $_.Cat })) {
+            Add-TwHeader ($script:TwCategories[$grp.Name].ToUpper())
+            foreach ($t in $grp.Group) { Add-TwContent (New-TwTweakRow $t) }
+        }
     }
 }
 
@@ -606,25 +829,38 @@ function Sync-TwCatalogLanguage {
 }
 
 function Invoke-TwPresetApply([string[]]$PresetIds, $Selection, [switch]$SkipPrompt) {
-    if (-not $script:IsAdmin) { [void](Show-TwMessage (Get-TwText 'admin.required')); return }
-    if (-not $Selection -or $Selection.Conflicts.Count -gt 0 -or $Selection.AvailableCount -eq 0) { return }
+    if (-not $script:IsAdmin) { [void](Show-TwMessage (Get-TwText 'admin.required')); return $false }
+    if (-not $Selection -or $Selection.Conflicts.Count -gt 0) { return $false }
+    $rawTweaks = @($Selection.Tweaks | Where-Object { $_ })
+    $mustPrompt = [bool](@($rawTweaks | Where-Object { $_.Appx -or $_.ConfirmOnly -or $_.Risk -eq 'Caution' }).Count -gt 0)
+    $allowedTweaks = @($rawTweaks | Where-Object { -not ($_.ConfirmOnly -or $_.Appx -or $_.Risk -eq 'Security' -or $_.EnableOnly) })
+    if (-not $allowedTweaks.Count) {
+        if ($rawTweaks.Count -gt 0) {
+            $blockedIds = ($rawTweaks | ForEach-Object { $_.Id }) -join ', '
+            [void](Show-TwMessage ((Get-TwText 'cli.manual') -f $blockedIds) 'OK' 'Warning')
+        }
+        return $false
+    }
     $names = @($Selection.Presets | ForEach-Object { Get-TwText $_.Name }) -join ' + '
-    $todo = @($Selection.Tweaks | Where-Object { (Get-TwItemState $_.Id) -in 'Off', 'Partial' })
+    $todo = @($allowedTweaks | Where-Object { (Get-TwItemState $_.Id) -in 'Off', 'Partial' })
     $primary = if ($PresetIds.Count) { $PresetIds[0] } else { '' }
     $addons = @($PresetIds | Select-Object -Skip 1)
     if (-not $todo.Count) {
         Save-TwPresetSettings -Primary $primary -Addons $addons
         [void](Show-TwMessage (Get-TwText 'preset.alreadyDone'))
         Show-TwPage $script:Page
-        return
+        return $true
     }
-    if (-not $SkipPrompt) {
+    $effectiveSkip = $SkipPrompt -and (-not $mustPrompt)
+    if (-not $effectiveSkip) {
+        $icon = if ($mustPrompt) { 'Warning' } else { 'Question' }
         $msg = ((Get-TwText 'preset.applyAsk') -f $names, $todo.Count) + [Environment]::NewLine + (($todo | ForEach-Object { $_.Name }) -join ' · ')
-        if ((Show-TwMessage $msg 'YesNo' 'Question') -ne 'Yes') { return }
+        if ((Show-TwMessage $msg 'YesNo' $icon) -ne 'Yes') { return $false }
     }
     Save-TwPresetSettings -Primary $primary -Addons $addons
     $ids = @($todo | ForEach-Object { $_.Id })
     Start-TwJob $names 'Protect-TwBatch $script:TwCatalog; $null = Invoke-TwTweakList @($script:TwCatalog | Where-Object { $TwIds -contains $_.Id }) $true' @{ TwIds = $ids } { Update-TwState }
+    return $true
 }
 
 function Show-TwPresets {
@@ -657,12 +893,9 @@ function Show-TwPresets {
         $recGrid = New-TwGrid3
         $recInfo = [Windows.Controls.StackPanel]::new()
         [void]$recInfo.Children.Add((New-TwTextBlock ((Get-TwText 'preset.recommendTitle') -f (Get-TwText $sugPreset.Name)) 15 'White' 'SemiBold'))
-        $rsn = New-TwTextBlock $suggestion.Reason 12.5 '#A9C1F5'; $rsn.Margin = New-TwThickness 0 4 0 0
+        $rsnColor = if ($suggestion.Warning) { '#F3C46B' } else { '#A9C1F5' }
+        $rsn = New-TwTextBlock $suggestion.Reason 12.5 $rsnColor; $rsn.Margin = New-TwThickness 0 4 0 0
         [void]$recInfo.Children.Add($rsn)
-        if ($suggestion.Warning) {
-            $wrn = New-TwTextBlock $suggestion.Warning 12 '#F3C46B' 'SemiBold'; $wrn.Margin = New-TwThickness 0 4 0 0
-            [void]$recInfo.Children.Add($wrn)
-        }
         [Windows.Controls.Grid]::SetColumn($recInfo, 1); [void]$recGrid.Children.Add($recInfo)
         $btnUseRec = New-TwButton (Get-TwText 'preset.useRecommended') 'BtnAccent'
         $btnUseRec.VerticalAlignment = 'Center'; $btnUseRec.Tag = $sugPreset.Id
@@ -747,7 +980,7 @@ function Show-TwPresets {
         $sv.MaxHeight = 220; $sv.VerticalScrollBarVisibility = 'Auto'; $sv.Margin = New-TwThickness 0 8 0 10
         $listPanel = [Windows.Controls.StackPanel]::new()
         foreach ($t in $script:TwCatalog) {
-            if ($t.Risk -eq 'Security' -or $t.EnableOnly) { continue }
+            if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx) { continue }
             if ((Get-TwItemState $t.Id) -eq 'NA') { continue }
             $chk = [Windows.Controls.CheckBox]::new()
             $chk.Style = $win.FindResource('Check')
@@ -755,6 +988,7 @@ function Show-TwPresets {
             $chk.Margin = New-TwThickness 0 3 0 3
             $chk.Tag = $t.Id
             $chk.IsChecked = ($script:TwSettings.customTweaks -contains $t.Id)
+            Set-TwElementWhy $chk $t
             [void]$listPanel.Children.Add($chk)
             $customChecks.Add($chk)
         }
@@ -775,10 +1009,11 @@ function Show-TwPresets {
             param($sender, $e)
             $picked = @($sender.Tag | Where-Object { $_.IsChecked -eq $true } | ForEach-Object { [string]$_.Tag })
             $script:TwSettings.customTweaks = $picked
+            Sync-TwCustomTweaks $script:TwCatalog
             if (-not $SelfTest) {
                 try { Save-TwSettings } catch { [void](Show-TwMessage ((Get-TwText 'settings.write') -f $_.Exception.Message)); return }
             }
-            Write-TwLog ((Get-TwText 'preset.custom.saved') -f $picked.Count) 'OK'
+            Write-TwLog ((Get-TwText 'preset.custom.saved') -f $script:TwSettings.customTweaks.Count) 'OK'
             Show-TwPresets
         })
         [void]$customSp.Children.Add((New-TwRow @($btnCap, $btnSaveCustom)))
@@ -990,6 +1225,7 @@ function New-TwWizardWindow {
                         }
                         . (Join-Path $AppDir 'Cleanup.ps1')
                         . (Join-Path $AppDir 'Mover.ps1')
+                        . (Join-Path $AppDir 'Repair.ps1')
                         Sync-TwCatalogLanguage
                         Set-TwInterfaceLanguage
                         Show-TwPage $script:Page
@@ -1014,13 +1250,8 @@ function New-TwWizardWindow {
             $sug = $st.Suggestion
             if ($sug -and $sug.Reason) {
                 $rc = New-TwCard '#13203A'
-                $rsp = [Windows.Controls.StackPanel]::new()
-                [void]$rsp.Children.Add((New-TwTextBlock $sug.Reason 13 '#A9C1F5' 'SemiBold'))
-                if ($sug.Warning) {
-                    $wt = New-TwTextBlock $sug.Warning 12 '#F3C46B' 'SemiBold'; $wt.Margin = New-TwThickness 0 4 0 0
-                    [void]$rsp.Children.Add($wt)
-                }
-                $rc.Child = $rsp
+                $rsnColor = if ($sug.Warning) { '#F3C46B' } else { '#A9C1F5' }
+                $rc.Child = New-TwTextBlock $sug.Reason 13 $rsnColor 'SemiBold'
                 [void]$st.BodyHost.Children.Add($rc)
             }
             $iconFont = [Windows.Media.FontFamily]::new('Segoe Fluent Icons, Segoe MDL2 Assets')
@@ -1094,6 +1325,7 @@ function New-TwWizardWindow {
             } else {
                 foreach ($t in $res.Tweaks) {
                     $c = New-TwCard
+                    Set-TwElementWhy $c $t
                     $g = New-TwGrid3
                     $sp = [Windows.Controls.StackPanel]::new()
                     [void]$sp.Children.Add((New-TwTextBlock $t.Name 13.5 'White' 'SemiBold'))
@@ -1435,17 +1667,97 @@ function Show-TwBackup {
     Add-TwContent $c
 }
 
+function Show-TwRepair {
+    $ui.PageTitle.Text = Get-TwText 'nav.repair'
+    $ui.PageHint.Text = Get-TwText 'repair.hint'
+    $noteCard = New-TwCard '#12161D'
+    $noteCard.Child = New-TwTextBlock (Get-TwText 'repair.note') 12.5 '#9BA4B5'
+    Add-TwContent $noteCard
+
+    $groups = @('system', 'network', 'storage', 'reports')
+    foreach ($grp in $groups) {
+        $items = @($script:TwRepairs | Where-Object { $_.Group -eq $grp })
+        if (-not $items.Count) { continue }
+        Add-TwHeader ((Get-TwText ('repair.group.' + $grp)).ToUpperInvariant())
+        foreach ($r in $items) {
+            $avail = $true
+            if ($r.Id -eq 'rep.battery' -and $script:State -and $script:State.Sys) {
+                $avail = ($script:State.Sys.HasBattery -eq $true)
+            } elseif ($r.Id -eq 'rep.trim' -and $script:State -and $script:State.Sys) {
+                $avail = ($script:State.Sys.SystemDisk -ne 'HDD')
+            }
+            $card = New-TwCard $(if ($r.Caution) { '#1C1519' } else { '#161A21' })
+            Set-TwElementWhy $card $r
+            $g = New-TwGrid3
+            $txt = [Windows.Controls.StackPanel]::new()
+            $titleRow = [Windows.Controls.WrapPanel]::new()
+            [void]$titleRow.Children.Add((New-TwTextBlock $r.Name 14 '#F2F4F8' 'SemiBold'))
+            if ($r.Caution) { [void]$titleRow.Children.Add((New-TwBadge (Get-TwText 'badge.caution') '#3A2A12' '#F3C46B')) }
+            if ($r.ReadOnly) { [void]$titleRow.Children.Add((New-TwBadge (Get-TwText 'repair.badge.diag') '#17302B' '#8FE0C8')) }
+            if ($r.Cancellable) { [void]$titleRow.Children.Add((New-TwBadge (Get-TwText 'repair.badge.cancel') '#1E2534' '#AEB6C6')) }
+            if ($r.Admin) { [void]$titleRow.Children.Add((New-TwBadge (Get-TwText 'repair.badge.admin') '#252038' '#C3A8FF')) }
+            [void]$txt.Children.Add($titleRow)
+            $d = New-TwTextBlock $r.Desc 12 '#8A93A5'; $d.Margin = New-TwThickness 0 3 0 0
+            [void]$txt.Children.Add($d)
+            if (-not $avail) {
+                $un = New-TwTextBlock (Get-TwText 'state.na') 11.5 '#F3C46B'; $un.Margin = New-TwThickness 0 3 0 0
+                [void]$txt.Children.Add($un)
+            }
+            if ($script:RepairResults.ContainsKey($r.Id) -and $script:RepairResults[$r.Id].Text) {
+                $resBox = New-TwTextBlock $script:RepairResults[$r.Id].Text 11.5 '#93C5FD'
+                $resBox.Margin = New-TwThickness 0 5 0 0
+                [void]$txt.Children.Add($resBox)
+            }
+            [Windows.Controls.Grid]::SetColumn($txt, 1); [void]$g.Children.Add($txt)
+
+            $right = [Windows.Controls.StackPanel]::new(); $right.Orientation = 'Horizontal'; $right.VerticalAlignment = 'Center'; $right.Margin = New-TwThickness 12 0 0 0
+            if ($r.Id -eq 'rep.reliability') {
+                $btnRel = New-TwButton (Get-TwText 'repair.openRelMon') 'Btn'
+                $btnRel.Add_Click({ Start-Process -FilePath "$env:SystemRoot\System32\perfmon.exe" -ArgumentList '/rel' })
+                [void]$right.Children.Add($btnRel)
+            }
+            if ($script:RepairResults.ContainsKey($r.Id) -and $script:RepairResults[$r.Id].ReportPath -and
+                (Test-Path -LiteralPath $script:RepairResults[$r.Id].ReportPath -PathType Leaf)) {
+                $btnOpen = New-TwButton (Get-TwText 'repair.openReport') 'Btn'
+                $btnOpen.Tag = $script:RepairResults[$r.Id].ReportPath
+                $btnOpen.Add_Click({ param($s, $e) Start-Process -FilePath ([string]$s.Tag) })
+                [void]$right.Children.Add($btnOpen)
+            }
+            $btnRun = New-TwButton (Get-TwText 'repair.run') $(if ($r.Caution) { 'BtnDanger' } else { 'BtnAccent' })
+            $btnRun.IsEnabled = $avail -and ((-not $r.Admin) -or $script:IsAdmin)
+            $btnRun.Tag = $r
+            $btnRun.Add_Click({
+                param($s, $e)
+                $act = $s.Tag
+                $askMsg = ((Get-TwText 'repair.ask') -f $act.Name) + [Environment]::NewLine + $act.Desc + [Environment]::NewLine + [Environment]::NewLine + $act.Why
+                $askIcon = if ($act.Caution -or -not $act.ReadOnly) { 'Warning' } else { 'Question' }
+                if ((Show-TwMessage $askMsg 'YesNo' $askIcon) -ne 'Yes') { return }
+                Start-TwJob $act.Name 'Invoke-TwRepairAction $TwRepairId $TwCancelToken' @{ TwRepairId = $act.Id } {
+                    param($res)
+                    if ($res -and $res.Id) { $script:RepairResults[$res.Id] = $res }
+                    Show-TwPage 'repair'
+                } -Cancellable:([bool]$act.Cancellable)
+            })
+            [void]$right.Children.Add($btnRun)
+            [Windows.Controls.Grid]::SetColumn($right, 2); [void]$g.Children.Add($right)
+            $card.Child = $g
+            Add-TwContent $card
+        }
+    }
+}
+
 function Show-TwPage([string]$Key) {
     $script:Page = $Key
     $ui.ContentHost.Children.Clear()
-    if (-not $script:State -and $Key -notin 'overview', 'presets') {
+    if (-not $script:State -and $Key -notin 'overview', 'presets', 'repair') {
         $ui.PageTitle.Text = Get-TwText 'tools.loading'
         $ui.PageHint.Text = ''
         return
     }
     try {
         switch ($Key) {
-            'presets' { Show-TwPresets } 'overview' { Show-TwOverview } 'startup' { Show-TwStartup } 'cleanup' { Show-TwCleanup } 'move' { Show-TwMove }
+            'presets' { Show-TwPresets } 'overview' { Show-TwOverview } 'startup' { Show-TwStartup }
+            'repair' { Show-TwRepair } 'cleanup' { Show-TwCleanup } 'move' { Show-TwMove }
             'oosu' { Show-TwOosu } 'backup' { Show-TwBackup } 'search' { Show-TwSearch } default { Show-TwCategory $Key }
         }
     } catch {
@@ -1463,6 +1775,7 @@ function Set-TwInterfaceLanguage {
     $ui.BtnRefresh.Content = Get-TwText 'tools.refresh'
     $ui.BtnRevertAll.Content = Get-TwText 'tools.revert'
     $ui.BtnApplyRec.Content = Get-TwText 'tools.apply'
+    $ui.BtnCancelJob.Content = Get-TwText 'repair.cancelBtn'
     $ui.LogTitle.Text = Get-TwText 'tools.log'
     $ui.DiskLabel.Text = (Get-TwText 'tools.disk') -f $env:SystemDrive
     $ui.BannerText.Text = Get-TwText 'tools.readonly'
@@ -1470,26 +1783,54 @@ function Set-TwInterfaceLanguage {
     $ui.SubTitle.Text = 'v1.0.0 · ' + $mode
     $ui.NavList.Items.Clear()
     $iconFont = [Windows.Media.FontFamily]::new('Segoe Fluent Icons, Segoe MDL2 Assets')
-    $navDef = @(
-        @('presets', [char]0xE9E9, (Get-TwText 'nav.presets')),
-        @('overview', [char]0xE80F, (Get-TwText 'nav.overview')), @('security', [char]0xEA18, (Get-TwText 'cat.security')), @('performance', [char]0xE945, (Get-TwText 'cat.performance')),
-        @('games', [char]0xE7FC, (Get-TwText 'cat.games')), @('privacy', [char]0xE72E, (Get-TwText 'cat.privacy')), @('interface', [char]0xE771, (Get-TwText 'cat.interface')),
-        @('explorer', [char]0xE8B7, (Get-TwText 'cat.explorer')), @('services', [char]0xE912, (Get-TwText 'cat.services')), @('tasks', [char]0xE823, (Get-TwText 'cat.tasks')),
-        @('apps', [char]0xE71D, (Get-TwText 'cat.apps')), @('startup', [char]0xE7E8, (Get-TwText 'nav.startup')), @('cleanup', [char]0xE74D, (Get-TwText 'nav.cleanup')),
-        @('move', [char]0xE8AB, (Get-TwText 'nav.move')), @('oosu', [char]0xE8D7, (Get-TwText 'nav.oosu')), @('backup', [char]0xE777, (Get-TwText 'nav.backup'))
+    $navGroups = @(
+        @('nav.group.optimize', @(
+            @('presets', [char]0xE9E9, (Get-TwText 'nav.presets')),
+            @('overview', [char]0xE80F, (Get-TwText 'nav.overview')),
+            @('performance', [char]0xE945, (Get-TwText 'cat.performance')),
+            @('games', [char]0xE7FC, (Get-TwText 'cat.games')),
+            @('privacy', [char]0xE72E, (Get-TwText 'cat.privacy')),
+            @('interface', [char]0xE771, (Get-TwText 'cat.interface')),
+            @('explorer', [char]0xE8B7, (Get-TwText 'cat.explorer'))
+        )),
+        @('nav.group.system', @(
+            @('security', [char]0xEA18, (Get-TwText 'cat.security')),
+            @('updates', [char]0xE895, (Get-TwText 'cat.updates')),
+            @('services', [char]0xE912, (Get-TwText 'cat.services')),
+            @('tasks', [char]0xE823, (Get-TwText 'cat.tasks')),
+            @('apps', [char]0xE71D, (Get-TwText 'cat.apps')),
+            @('startup', [char]0xE7E8, (Get-TwText 'nav.startup'))
+        )),
+        @('nav.group.tools', @(
+            @('repair', [char]0xE90F, (Get-TwText 'nav.repair')),
+            @('cleanup', [char]0xE74D, (Get-TwText 'nav.cleanup')),
+            @('move', [char]0xE8AB, (Get-TwText 'nav.move')),
+            @('oosu', [char]0xE8D7, (Get-TwText 'nav.oosu')),
+            @('backup', [char]0xE777, (Get-TwText 'nav.backup'))
+        ))
     )
-    foreach ($n in $navDef) {
-        $item = [Windows.Controls.ListBoxItem]::new(); $item.Tag = $n[0]
-        $sp = [Windows.Controls.StackPanel]::new(); $sp.Orientation = 'Horizontal'
-        $ic = [Windows.Controls.TextBlock]::new(); $ic.Text = [string]$n[1]; $ic.FontFamily = $iconFont
-        $ic.FontSize = 15; $ic.Width = 28; $ic.VerticalAlignment = 'Center'
-        $lb = [Windows.Controls.TextBlock]::new(); $lb.Text = $n[2]; $lb.VerticalAlignment = 'Center'; $lb.FontSize = 13.5
-        [void]$sp.Children.Add($ic); [void]$sp.Children.Add($lb); $item.Content = $sp
-        [void]$ui.NavList.Items.Add($item)
+    $firstGroup = $true
+    foreach ($grp in $navGroups) {
+        $hdr = [Windows.Controls.ListBoxItem]::new()
+        $hdr.Style = $win.FindResource('NavHeader')
+        $hdr.Tag = $null
+        $hdr.IsEnabled = $false
+        if ($firstGroup) { $hdr.Padding = New-TwThickness 10 2 6 2; $firstGroup = $false }
+        $hdr.Content = (Get-TwText $grp[0]).ToUpperInvariant()
+        [void]$ui.NavList.Items.Add($hdr)
+        foreach ($n in $grp[1]) {
+            $item = [Windows.Controls.ListBoxItem]::new(); $item.Tag = $n[0]
+            $sp = [Windows.Controls.StackPanel]::new(); $sp.Orientation = 'Horizontal'
+            $ic = [Windows.Controls.TextBlock]::new(); $ic.Text = [string]$n[1]; $ic.FontFamily = $iconFont
+            $ic.FontSize = 13.5; $ic.Width = 24; $ic.VerticalAlignment = 'Center'
+            $lb = [Windows.Controls.TextBlock]::new(); $lb.Text = $n[2]; $lb.VerticalAlignment = 'Center'; $lb.FontSize = 12.5
+            [void]$sp.Children.Add($ic); [void]$sp.Children.Add($lb); $item.Content = $sp
+            [void]$ui.NavList.Items.Add($item)
+        }
     }
     Update-TwMoveNavigation
     foreach ($item in $ui.NavList.Items) {
-        if ($item.Tag -eq $script:Page) { $ui.NavList.SelectedItem = $item; break }
+        if ($item.Tag -and $item.Tag -eq $script:Page) { $ui.NavList.SelectedItem = $item; break }
     }
     Set-TwBusy $false
 }
@@ -1510,7 +1851,7 @@ function Initialize-TwLayout {
     $script:Bc = New-Object Windows.Media.BrushConverter
     $script:ui = @{}
     foreach ($n in 'LanguageButton', 'DiskLabel', 'LogTitle', 'SubTitle', 'DiskText', 'DiskBar', 'NavList', 'PageTitle', 'PageHint', 'SearchHint', 'SearchBox', 'BtnRefresh',
-                   'BtnRevertAll', 'BtnApplyRec', 'Banner', 'BannerText', 'ContentScroll', 'ContentHost', 'StatusText', 'Progress', 'LogBox') {
+                   'BtnRevertAll', 'BtnApplyRec', 'Banner', 'BannerText', 'ContentScroll', 'ContentHost', 'StatusText', 'Progress', 'BtnCancelJob', 'LogBox') {
         $ui[$n] = $win.Content.FindName($n)
         if (-not $ui[$n]) { throw "XAML: $n" }
     }
@@ -1528,32 +1869,66 @@ if ($SelfTest -and -not $MeasureStartup) {
     foreach ($locale in 'ru', 'en') {
         $script:TwSettings.language = $locale
         . (Join-Path $AppDir 'Catalog.ps1')
+        Sync-TwCustomTweaks $script:TwCatalog
         . (Join-Path $AppDir 'Presets.ps1')
         . (Join-Path $AppDir 'Cleanup.ps1')
         . (Join-Path $AppDir 'Mover.ps1')
+        . (Join-Path $AppDir 'Repair.ps1')
         $presetIssues = @(Test-TwPresets $script:TwPresets $script:TwCatalog)
         if ($presetIssues.Count) { throw ($presetIssues -join ', ') }
         foreach ($t in $script:TwCatalog) { $script:State.Tweaks[$t.Id] = 'Off' }
         foreach ($m in $script:TwMoves) { $script:State.Moves[$m.Id] = 'Absent' }
         $script:State.Suggestion = Get-TwPresetSuggestion -SystemInfo $script:State.Sys -GamingApps @()
         Set-TwInterfaceLanguage
-        if ($ui.NavList.Items[0].Tag -ne 'presets') { throw 'XAML: presets must be first in nav' }
-        foreach ($item in $ui.NavList.Items) {
+        $navHeaders = @($ui.NavList.Items | Where-Object { -not $_.Tag })
+        $navPages = @($ui.NavList.Items | Where-Object { $_.Tag })
+        if ($navHeaders.Count -ne 3 -or $navPages[0].Tag -ne 'presets' -or ($navPages.Tag -notcontains 'repair')) {
+            throw 'XAML: nav groups or presets/repair missing'
+        }
+        $win.Width = 1240; $win.Height = 800
+        $win.Measure([Windows.Size]::new(1240, 800))
+        $win.Arrange([Windows.Rect]::new(0, 0, 1240, 800))
+        $win.UpdateLayout()
+        if ([Windows.Media.VisualTreeHelper]::GetChildrenCount($ui.NavList) -gt 0) {
+            $borderNode = [Windows.Media.VisualTreeHelper]::GetChild($ui.NavList, 0)
+            if ([Windows.Media.VisualTreeHelper]::GetChildrenCount($borderNode) -gt 0) {
+                $navSv = [Windows.Media.VisualTreeHelper]::GetChild($borderNode, 0)
+                if ($navSv -is [Windows.Controls.ScrollViewer] -and $navSv.ExtentHeight -gt $navSv.ViewportHeight) {
+                    throw "XAML: NavList overflows at 1080p/800px ($($navSv.ExtentHeight) > $($navSv.ViewportHeight))"
+                }
+            }
+        }
+        foreach ($item in $navPages) {
             Show-TwPage $item.Tag
             if ($item.Tag -eq 'overview') {
                 $lines = $ui.ContentHost.Children[2].Child.Children.Text -join ' '
                 if (-not $lines.Contains((Get-TwText 'overview.win10')) -or $lines -notmatch '19045') { throw 'XAML: OS' }
             }
+            if ($item.Tag -eq 'presets') {
+                $sugStack = $ui.ContentHost.Children[1].Child.Children[0]
+                if ($sugStack.Children.Count -ne 2) { throw 'XAML: duplicate auto-suggest line on Modes' }
+            }
+            if ($item.Tag -eq 'repair') {
+                if ($null -ne $script:Job) { throw 'XAML: repair executed during SelfTest' }
+            }
             if (-not $ui.PageTitle.Text) { throw "XAML: $($item.Tag)" }
         }
         $wizTest = New-TwWizardWindow
-        foreach ($step in 1, 2, 3) { & $wizTest.RenderStep $wizTest.Window $step }
+        foreach ($step in 1, 2, 3) {
+            & $wizTest.RenderStep $wizTest.Window $step
+            if ($step -eq 2 -and $wizTest.Window.Tag.BodyHost.Children[0].Child -isnot [Windows.Controls.TextBlock]) {
+                throw 'XAML: duplicate auto-suggest line in Wizard step 2'
+            }
+        }
         if ($wizTest.Window.Tag.BtnApply.IsEnabled) { throw 'XAML: wizard apply enabled without admin' }
         $wizTest.Window.Close()
         $ui.SearchBox.Text = 'sec.fileext'
         Show-TwPage 'search'
-        if (-not $ui.ContentHost.Children.Count) { throw 'XAML: search' }
+        if ($ui.ContentHost.Children.Count -lt 2) { throw 'XAML: search' }
         $ui.SearchBox.Text = ''
+        $cautionHits = @(Select-TwTweaks -Items $script:TwCatalog -Risk 'Caution' -Sort 'NameAsc')
+        $win10Hits = @(Select-TwTweaks -Items $script:TwCatalog -Os 'Win10')
+        if (-not $cautionHits.Count -or -not $win10Hits.Count) { throw 'XAML: tweak filters' }
     }
     $script:TwSettings.language = $previousLanguage
     $script:TwVolumes = @()
@@ -1589,6 +1964,7 @@ function Connect-TwControls {
         # Reload the display objects in script scope. The next worker receives the same settings.
         . (Join-Path $AppDir 'Cleanup.ps1')
         . (Join-Path $AppDir 'Mover.ps1')
+        . (Join-Path $AppDir 'Repair.ps1')
         $script:State = $null
         Set-TwInterfaceLanguage
         Show-TwPage $script:Page
@@ -1596,13 +1972,19 @@ function Connect-TwControls {
     })
     $ui.NavList.Add_SelectionChanged({
         $sel = $ui.NavList.SelectedItem
-        if ($sel) { if ($ui.SearchBox.Text) { $ui.SearchBox.Text = '' }; Show-TwPage ([string]$sel.Tag) }
+        if ($sel -and $sel.Tag) { if ($ui.SearchBox.Text) { $ui.SearchBox.Text = '' }; Show-TwPage ([string]$sel.Tag) }
     })
     $ui.SearchBox.Add_TextChanged({
         $q = $ui.SearchBox.Text
         $ui.SearchHint.Visibility = if ($q) { 'Collapsed' } else { 'Visible' }
-        if ($q.Trim().Length -ge 2) { Show-TwPage 'search' }
-        elseif ($script:Page -eq 'search') { $sel = $ui.NavList.SelectedItem; Show-TwPage $(if ($sel) { [string]$sel.Tag } else { 'overview' }) }
+        if ($q.Trim().Length -ge 1) { Show-TwPage 'search' }
+        elseif ($script:Page -eq 'search') { $sel = $ui.NavList.SelectedItem; Show-TwPage $(if ($sel -and $sel.Tag) { [string]$sel.Tag } else { 'overview' }) }
+    })
+    $ui.BtnCancelJob.Add_Click({
+        if ($script:JobCancel) {
+            $ui.BtnCancelJob.IsEnabled = $false
+            try { $script:JobCancel.Cancel() } catch {}
+        }
     })
 
     # ------------------------------------------------------------ верхние кнопки
@@ -1642,6 +2024,7 @@ $timer.Add_Tick({
         try { $out = $j.PS.EndInvoke($j.Handle); if ($out.Count) { $res = $out[$out.Count - 1] } } catch { Write-TwLog ((Get-TwText 'tools.job') -f $j.Title, $_.Exception.Message) 'ERR' }
         foreach ($er in $j.PS.Streams.Error) { Write-TwLog "[$($j.Title)] $er" 'ERR' }
         $j.PS.Dispose(); $j.RS.Dispose()
+        if ($script:JobCancel) { try { $script:JobCancel.Dispose() } catch {}; $script:JobCancel = $null }
         Set-TwBusy $false
         if ($j.OnDone) { try { & $j.OnDone $res } catch { Write-TwLog "UI: $($_.Exception.Message)" 'ERR' } }
     }

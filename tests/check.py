@@ -10,7 +10,7 @@ FILES = [
     ".gitattributes", ".gitignore", "README.md", "Start.bat", "LICENSE",
     "CHANGELOG.md", ".github/ISSUE_TEMPLATE/bug_report.md",
     "app/Catalog.ps1", "app/Cleanup.ps1", "app/Core.ps1", "app/Mover.ps1",
-    "app/Presets.ps1", "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
+    "app/Presets.ps1", "app/Repair.ps1", "app/System.ps1", "app/Settings.ps1", "app/Lang.ps1", "app/Tweaker.ps1", "app/UI.xaml",
     "config/ooshutup10-claude.cfg", "tests/Check.ps1",
 ]
 parser = argparse.ArgumentParser()
@@ -75,12 +75,17 @@ for name, text in sources.items():
 print("PASS delimiters, here-strings, PowerShell 5.1 syntax screen, function names")
 
 application = "\n".join(v for k, v in data.items() if k.startswith(("app/", "config/")))
+non_repair = "\n".join(v for k, v in data.items() if k.startswith(("app/", "config/")) and k != "app/Repair.ps1")
 check(not re.search(r"(?i)(?<![a-z])(?:[de]:[\\/]|c:[\\/]users[\\/])|RTX 4050|ASUS TUF|GameModeX|Mem Reduct", application),
       "machine-specific reference")
 check(not re.search(r"(?i)\b(Invoke-WebRequest|Invoke-RestMethod|DownloadFile|DownloadString|winget|Invoke-Expression)\b", application),
       "network or external script invocation")
-check(not re.search(r"(?i)Disable\w+\s+\$true|MAPSReporting\s+Disabled|sec\.uacoff|Remove-AppxProvisionedPackage|Stop-Service\s+['" + '"' + r"]?(wuauserv|bits)", application),
+check(not re.search(r"(?i)Disable\w+\s+\$true|MAPSReporting\s+Disabled|sec\.uacoff|Remove-AppxProvisionedPackage|Set-Service[^\n]*(wuauserv|bits)[^\n]*Disabled", application),
       "unsafe action")
+check(not re.search(r"(?i)Stop-Service\s+(?:-Name\s+)?['" + '"' + r"]?(wuauserv|bits)", non_repair),
+      "unsafe service stop outside repair")
+check(re.search(r"finally\s*\{[^}]*Start-Service\s+-Name\s+\$svc", sources["app/Repair.ps1"], re.S),
+      "Repair.ps1 must restart update services in finally")
 profile = data["config/ooshutup10-claude.cfg"]
 check(not re.search(r"^(?:S01[234]|W\d{3}|E[12]?06|E[12]2[67])\s", profile, re.M), "sensitive O&O setting")
 print("PASS path, network, protected actions and O&O screens")
@@ -108,7 +113,7 @@ refs = set(re.findall(r"\$ui\.(\w+)", sources["app/Tweaker.ps1"]))
 check(refs <= controls, "missing XAML controls " + str(refs - controls))
 print(f"PASS XML and named controls ({len(refs)} referenced)")
 
-for name in ("Catalog", "Cleanup", "Mover"):
+for name in ("Catalog", "Cleanup", "Mover", "Repair"):
     ids = re.findall(r"@\{ Id = '([^']+)'", sources[f"app/{name}.ps1"])
     check(ids and len(ids) == len(set(ids)), "IDs in " + name)
     print(f"PASS {name} ({len(ids)} unique IDs)")

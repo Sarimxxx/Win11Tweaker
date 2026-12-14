@@ -56,6 +56,11 @@ using System.Runtime.InteropServices;
 public static class TwNative {
     [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid overlay);
     [DllImport("powrprof.dll")] public static extern uint PowerGetActualOverlayScheme(out Guid overlay);
+    [DllImport("powrprof.dll")] public static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr activePolicyGuid);
+    [DllImport("powrprof.dll")] public static extern uint PowerReadACValueIndex(IntPtr root, ref Guid scheme, ref Guid subgroup, ref Guid setting, out uint acValueIndex);
+    [DllImport("powrprof.dll")] public static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme, ref Guid subgroup, ref Guid setting, uint acValueIndex);
+    [DllImport("powrprof.dll")] public static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
+    [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr hMem);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint uiParam, int[] pvParam, uint winIni);
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfo", SetLastError = true)] public static extern bool SystemParametersInfoPtr(uint action, uint uiParam, IntPtr pvParam, uint winIni);
 }
@@ -425,8 +430,19 @@ function Enable-TwCloudProtection {
     if ((Get-MpPreference -ErrorAction Stop).MAPSReporting -eq 0) { throw (Get-TwText 'defender.policy') }
 }
 
+$script:TwAllowedWuPolicies = @(
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\ExcludeWUDriversInQualityUpdate',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferFeatureUpdates',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferFeatureUpdatesPeriodInDays',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferQualityUpdates',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\DeferQualityUpdatesPeriodInDays',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\RestartNotificationsAllowed2',
+    'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers'
+)
+
 function Test-TwProtectedValue([string]$Path, [string]$Name) {
     $qualified = "$Path\$Name"
+    if ($script:TwAllowedWuPolicies -contains $qualified) { return $false }
     if ($qualified -match $script:TwGuardRegex) { return $true }
     if ($qualified -match '\\Services\\([^\\]+)\\' -and $script:TwGuardServices -contains $Matches[1]) { return $true }
     return $false

@@ -223,7 +223,8 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
         }
         $seen = @{}
         $referenced = @()
-        foreach ($tid in @($p.Tweaks)) {
+        $tweakList = if ($p.Id -eq 'custom') { @(Get-TwPresetTweaks $p) } else { @($p.Tweaks) }
+        foreach ($tid in $tweakList) {
             if ($seen.ContainsKey($tid)) { $errors += "PRESET: duplicate tweak $($p.Id) $tid"; continue }
             $seen[$tid] = $true
             if (-not $catById.ContainsKey($tid)) {
@@ -233,6 +234,9 @@ function Test-TwPresets([object[]]$Presets, [object[]]$Catalog) {
             $t = $catById[$tid]
             if ($t.Risk -eq 'Security' -or $t.EnableOnly) {
                 $errors += "PRESET: security tweak $($p.Id) $tid"
+            }
+            if ($t.ConfirmOnly -or $t.Appx) {
+                $errors += "PRESET: manual/appx tweak $($p.Id) $tid"
             }
             if ($p.Id -eq 'safe' -and $t.Risk -ne 'Safe') {
                 $errors += "PRESET: non-safe tweak in safe $tid"
@@ -324,7 +328,7 @@ function Resolve-TwPresetSelection {
             $seenTweaks[$tid] = $true
             if (-not $catById.ContainsKey($tid)) { continue }
             $t = $catById[$tid]
-            if ($t.Risk -eq 'Security' -or $t.EnableOnly) { continue }
+            if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx) { continue }
             $allValid.Add($t)
             $isAvailable = $true
             if (-not $IncludeUnavailable) {

@@ -9,6 +9,7 @@
 
 $script:TwCategories = [ordered]@{
     security    = (Get-TwText 'cat.security')
+    updates     = (Get-TwText 'cat.updates')
     performance = (Get-TwText 'cat.performance')
     games       = (Get-TwText 'cat.games')
     privacy     = (Get-TwText 'cat.privacy')
@@ -97,6 +98,91 @@ function Set-TwPowerState([guid]$Scheme, [guid]$Overlay) {
 $script:TwBalanced = '381b4222-f694-41f0-9685-ff5bb260df2e'
 $script:TwOverlay = 'ded574b5-45a0-4f42-8737-46345c09c238'
 $script:TwPowerFile = Join-Path $script:TwBackupDir 'power-before.json'
+$script:TwUsbSubgroup = '2a737441-1930-4402-8d77-b2bebba308a3'
+$script:TwUsbSuspend = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+$script:TwPcieSubgroup = '501a4d13-42af-4429-9fd1-a8218c268e20'
+$script:TwPcieAspm = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+
+function Get-TwPowerAcIndex([guid]$Subgroup, [guid]$Setting) {
+    Initialize-TwNative
+    $ptr = [IntPtr]::Zero
+    if ([TwNative]::PowerGetActiveScheme([IntPtr]::Zero, [ref]$ptr) -ne 0 -or $ptr -eq [IntPtr]::Zero) { return $null }
+    try {
+        $scheme = [guid][Runtime.InteropServices.Marshal]::PtrToStructure($ptr, [type][guid])
+        $val = [uint32]0
+        if ([TwNative]::PowerReadACValueIndex([IntPtr]::Zero, [ref]$scheme, [ref]$Subgroup, [ref]$Setting, [ref]$val) -ne 0) { return $null }
+        return [int]$val
+    } finally { [void][TwNative]::LocalFree($ptr) }
+}
+
+function Set-TwPowerAcIndex([guid]$Subgroup, [guid]$Setting, [uint32]$Value) {
+    Initialize-TwNative
+    $ptr = [IntPtr]::Zero
+    if ([TwNative]::PowerGetActiveScheme([IntPtr]::Zero, [ref]$ptr) -ne 0 -or $ptr -eq [IntPtr]::Zero) { throw (Get-TwText 'power.unavailable') }
+    try {
+        $scheme = [guid][Runtime.InteropServices.Marshal]::PtrToStructure($ptr, [type][guid])
+        if ([TwNative]::PowerWriteACValueIndex([IntPtr]::Zero, [ref]$scheme, [ref]$Subgroup, [ref]$Setting, $Value) -ne 0) { throw (Get-TwText 'power.unavailable') }
+        if ([TwNative]::PowerSetActiveScheme([IntPtr]::Zero, [ref]$scheme) -ne 0) { throw (Get-TwText 'power.unavailable') }
+    } finally { [void][TwNative]::LocalFree($ptr) }
+}
+
+function Save-TwPowerAcBackup([string]$FileName, [int]$CurrentValue) {
+    $file = Join-Path $script:TwBackupDir $FileName
+    Write-TwJson $file @{ AcIndex = $CurrentValue }
+}
+
+function Get-TwPowerAcBackup([string]$FileName, [int]$Fallback) {
+    $file = Join-Path $script:TwBackupDir $FileName
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        try {
+            $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($null -ne $saved.AcIndex -and [int]$saved.AcIndex -gt 0) { return [int]$saved.AcIndex }
+        } catch {}
+    }
+    return $Fallback
+}
+
+function Test-TwEdgePresent {
+    (Test-Path -LiteralPath "$([Environment]::GetFolderPath('ProgramFilesX86'))\Microsoft\Edge\Application\msedge.exe") -or
+    (Test-Path -LiteralPath "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
+}
+
+function Set-TwDownloadsFlat([bool]$Flat) {
+    $hkcuType = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}'
+    if (-not $Flat) {
+        Remove-TwRegKey $hkcuType
+        return
+    }
+    $hkcuView = "$hkcuType\TopViews\{00000000-0000-0000-0000-000000000000}"
+    $hklmView = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}\TopViews\{00000000-0000-0000-0000-000000000000}'
+    $col = Get-TwRegValue $hklmView 'ColumnList'
+    if ($col -isnot [string] -or $col -eq $script:D) {
+        $col = 'prop:0(34)System.ItemNameDisplay;0System.DateModified;0System.ItemTypeText;0System.Size'
+    }
+    Set-TwRegValue $hkcuView 'Name' 'NoName' 'String'
+    Set-TwRegValue $hkcuView 'LogicalViewMode' 1 'DWord'
+    Set-TwRegValue $hkcuView 'Order' 0 'DWord'
+    Set-TwRegValue $hkcuView 'PrimaryProperty' 'System.DateModified' 'String'
+    Set-TwRegValue $hkcuView 'SortByList' 'prop:-System.DateModified' 'String'
+    Set-TwRegValue $hkcuView 'ColumnList' $col 'String'
+    Set-TwRegValue $hkcuView 'GroupBy' '' 'String'
+}
+
+function Set-TwExeThrottleOptOut([bool]$OptOut) {
+    $exe = if ($script:TwSettings -and $script:TwSettings.powerThrottleExe) { [string]$script:TwSettings.powerThrottleExe } else { '' }
+    if (-not $exe -or $exe -notmatch '^[A-Za-z]:\\[^"<>|*?]+\.exe$') {
+        throw (Get-TwText 'game.powerthrottle.noexe')
+    }
+    $regKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
+    if ($OptOut) {
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw (Get-TwText 'game.powerthrottle.noexe') }
+        & powercfg.exe /powerthrottling disable /path $exe | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw (Get-TwText 'power.unavailable') }
+    } else {
+        & powercfg.exe /powerthrottling reset /path $exe 2>$null | Out-Null
+        Set-TwRegValue $regKey $exe $script:D
+    }
+}
 
 $script:TwBgAllow = 'WhatsApp', 'Telegram', 'GalaxyBuds', 'YourPhone', 'CrossDevice', 'GamingApp', 'WindowsStore'
 function Get-TwBgPackages {
@@ -291,6 +377,30 @@ $script:TwCatalog = @(
    Desc = (Get-TwText 'perf.autoend.desc')
    Reg = @(New-TwRegistrySpec 'HKCU:\Control Panel\Desktop' 'AutoEndTasks' '1' $D 'String') }
 
+@{ Id = 'perf.pcieaspm'; Cat = 'performance'; Rec = $false; NoRevertAll = $true; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Latency'; Reboot = 'None'
+   Why = (Get-TwText 'perf.pcieaspm.why'); Tags = @('pcie', 'aspm', 'power', 'desktop')
+   Name = (Get-TwText 'perf.pcieaspm.name')
+   Desc = (Get-TwText 'perf.pcieaspm.desc')
+   Available = { (Get-TwSystemInfo).DeviceType -eq 'PC' -and ($null -ne (Get-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm)) }
+   Test = { (Get-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm) -eq 0 }
+   Apply = {
+       $cur = Get-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm
+       if ($null -ne $cur -and $cur -gt 0) { Save-TwPowerAcBackup 'pcie-ac-before.json' $cur }
+       Set-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm 0
+   }
+   Revert = {
+       $prev = Get-TwPowerAcBackup 'pcie-ac-before.json' 1
+       Set-TwPowerAcIndex $script:TwPcieSubgroup $script:TwPcieAspm ([uint32]$prev)
+   } }
+
+@{ Id = 'perf.restartapps'; Cat = 'performance'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Responsiveness'; Reboot = 'None'
+   Why = (Get-TwText 'perf.restartapps.why'); Tags = @('boot', 'logon', 'apps')
+   Name = (Get-TwText 'perf.restartapps.name')
+   Desc = (Get-TwText 'perf.restartapps.desc')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 'RestartApps' 0 1) }
+
 # ---------------------------------------------------------------- Игры
 @{ Id = 'game.dvr'; Cat = 'games'; Rec = $true; Risk = 'Safe'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'FPS'; Reboot = 'None'
@@ -371,6 +481,68 @@ $script:TwCatalog = @(
    Name = (Get-TwText 'game.fso.name')
    Desc = (Get-TwText 'game.fso.desc')
    Reg = @(New-TwRegistrySpec 'HKCU:\System\GameConfigStore' 'GameDVR_FSEBehaviorMode' 2 0) }
+
+@{ Id = 'game.usbsuspend'; Cat = 'games'; Rec = $false; NoRevertAll = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Latency'; Reboot = 'None'
+   Why = (Get-TwText 'game.usbsuspend.why'); Tags = @('usb', 'power', 'mouse', 'ac')
+   Name = (Get-TwText 'game.usbsuspend.name')
+   Desc = (Get-TwText 'game.usbsuspend.desc')
+   Available = { $null -ne (Get-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend) }
+   Test = { (Get-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend) -eq 0 }
+   Apply = {
+       $cur = Get-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend
+       if ($null -ne $cur -and $cur -gt 0) { Save-TwPowerAcBackup 'usb-ac-before.json' $cur }
+       Set-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend 0
+   }
+   Revert = {
+       $prev = Get-TwPowerAcBackup 'usb-ac-before.json' 1
+       Set-TwPowerAcIndex $script:TwUsbSubgroup $script:TwUsbSuspend ([uint32]$prev)
+   } }
+
+@{ Id = 'game.mmcss'; Cat = 'games'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Latency'; Reboot = 'Reboot'
+   Why = (Get-TwText 'game.mmcss.why'); Tags = @('mmcss', 'scheduler', 'priority')
+   Name = (Get-TwText 'game.mmcss.name')
+   Desc = (Get-TwText 'game.mmcss.desc')
+   Reg = @((New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Priority' 6 2),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Scheduling Category' 'High' 'Medium' 'String'),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'SFIO Priority' 'High' 'Normal' 'String')) }
+
+@{ Id = 'game.powerthrottle'; Cat = 'games'; Rec = $false; ConfirmOnly = $true; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Latency'; Reboot = 'None'
+   Why = (Get-TwText 'game.powerthrottle.why'); Tags = @('powerthrottling', 'ecoqos', 'cpu', 'exe')
+   Name = (Get-TwText 'game.powerthrottle.name')
+   Desc = (Get-TwText 'game.powerthrottle.desc')
+   Test = {
+       $exe = if ($script:TwSettings -and $script:TwSettings.powerThrottleExe) { [string]$script:TwSettings.powerThrottleExe } else { '' }
+       [bool]($exe -and (Get-TwRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' $exe) -eq 0)
+   }
+   Apply = { Set-TwExeThrottleOptOut $true }
+   Revert = { Set-TwExeThrottleOptOut $false } }
+
+@{ Id = 'game.mpo'; Cat = 'games'; Rec = $false; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Reboot'
+   Why = (Get-TwText 'game.mpo.why'); Tags = @('mpo', 'dwm', 'flicker', 'overlay')
+   Name = (Get-TwText 'game.mpo.name')
+   Desc = (Get-TwText 'game.mpo.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode' 5 $D) }
+
+@{ Id = 'game.vrropt'; Cat = 'games'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'FPS'; Reboot = 'None'
+   Why = (Get-TwText 'game.vrropt.why'); Tags = @('vrr', 'freesync', 'gsync', 'directx')
+   Available = { Test-TwGraphics }
+   Name = (Get-TwText 'game.vrropt.name')
+   Desc = (Get-TwText 'game.vrropt.desc')
+   Test = { (Get-TwDxSettings)['VRROptimizeEnable'] -eq '1' }
+   Apply = { Set-TwDxSetting 'VRROptimizeEnable' 1 }
+   Revert = { Set-TwDxSetting 'VRROptimizeEnable' $null } }
+
+@{ Id = 'game.gamebarhints'; Cat = 'games'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'game.gamebarhints.why'); Tags = @('gamebar', 'tips', 'overlay')
+   Name = (Get-TwText 'game.gamebarhints.name')
+   Desc = (Get-TwText 'game.gamebarhints.desc')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Microsoft\GameBar' 'ShowStartupPanel' 0 1) }
 
 # ---------------------------------------------------------- Приватность
 @{ Id = 'priv.telemetry'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
@@ -456,6 +628,131 @@ $script:TwCatalog = @(
    Name = (Get-TwText 'priv.lang.name')
    Desc = (Get-TwText 'priv.lang.desc')
    Reg = @(New-TwRegistrySpec 'HKCU:\Control Panel\International\User Profile' 'HttpAcceptLanguageOptOut' 1 $D) }
+
+@{ Id = 'priv.location'; Cat = 'privacy'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.location.why'); Tags = @('location', 'gps', 'policy')
+   Name = (Get-TwText 'priv.location.name')
+   Desc = (Get-TwText 'priv.location.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors' 'DisableLocation' 1 $D) }
+
+@{ Id = 'priv.tailoredpolicy'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.tailoredpolicy.why'); Tags = @('tailored', 'diagnostics', 'policy')
+   Name = (Get-TwText 'priv.tailoredpolicy.name')
+   Desc = (Get-TwText 'priv.tailoredpolicy.desc')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Windows\CloudContent' 'DisableTailoredExperiencesWithDiagnosticData' 1 $D) }
+
+@{ Id = 'priv.inking'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.inking.why'); Tags = @('typing', 'inking', 'keyboard')
+   Name = (Get-TwText 'priv.inking.name')
+   Desc = (Get-TwText 'priv.inking.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Microsoft\InputPersonalization' 'RestrictImplicitInkCollection' 1 0),
+           (New-TwRegistrySpec 'HKCU:\Software\Microsoft\InputPersonalization' 'RestrictImplicitTextCollection' 1 0),
+           (New-TwRegistrySpec 'HKCU:\Software\Microsoft\InputPersonalization\TrainedDataStore' 'HarvestContacts' 0 1),
+           (New-TwRegistrySpec 'HKCU:\Software\Microsoft\Personalization\Settings' 'AcceptedPrivacyPolicy' 0 1)) }
+
+@{ Id = 'priv.clipboardcloud'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.clipboardcloud.why'); Tags = @('clipboard', 'cloud', 'sync')
+   Name = (Get-TwText 'priv.clipboardcloud.name')
+   Desc = (Get-TwText 'priv.clipboardcloud.desc')
+   Reg = @((New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'AllowCrossDeviceClipboard' 0 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Microsoft\Clipboard' 'EnableCloudClipboard' 0 $D)) }
+
+@{ Id = 'priv.spotlight'; Cat = 'privacy'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'None'
+   Why = (Get-TwText 'priv.spotlight.why'); Tags = @('spotlight', 'lockscreen', 'ads')
+   Name = (Get-TwText 'priv.spotlight.name')
+   Desc = (Get-TwText 'priv.spotlight.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Windows\CloudContent' 'DisableWindowsSpotlightFeatures' 1 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Windows\CloudContent' 'DisableThirdPartySuggestions' 1 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' 'DisableWindowsConsumerFeatures' 1 $D)) }
+
+@{ Id = 'priv.notifysuggest'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'None'
+   Why = (Get-TwText 'priv.notifysuggest.why'); Tags = @('notifications', 'tips', 'suggestions')
+   Name = (Get-TwText 'priv.notifysuggest.name')
+   Desc = (Get-TwText 'priv.notifysuggest.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.Suggested' 'Enabled' 0 1),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' 'DisableSoftLanding' 1 $D)) }
+
+@{ Id = 'priv.settingssuggest'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'None'
+   Why = (Get-TwText 'priv.settingssuggest.why'); Tags = @('settings', 'banners', 'suggestions')
+   Name = (Get-TwText 'priv.settingssuggest.name')
+   Desc = (Get-TwText 'priv.settingssuggest.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Windows\CloudContent' 'DisableCloudOptimizedContent' 1 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SystemSettings\AccountNotifications' 'EnableAccountNotifications' 0 1)) }
+
+@{ Id = 'priv.edgetelem'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.edgetelem.why'); Tags = @('edge', 'telemetry', 'policy')
+   Available = { Test-TwEdgePresent }
+   Name = (Get-TwText 'priv.edgetelem.name')
+   Desc = (Get-TwText 'priv.edgetelem.desc')
+   Reg = @((New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'MetricsReportingEnabled' 0 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'PersonalizationReportingEnabled' 0 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'DiagnosticData' 0 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'EdgeShoppingAssistantEnabled' 0 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'ShowRecommendationsEnabled' 0 $D)) }
+
+@{ Id = 'priv.officetelem'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.officetelem.why'); Tags = @('office', 'telemetry', 'policy')
+   Name = (Get-TwText 'priv.officetelem.name')
+   Desc = (Get-TwText 'priv.officetelem.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Office\16.0\Common\ClientTelemetry' 'DisableTelemetry' 1 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Office\16.0\Common\ClientTelemetry' 'SendTelemetry' 3 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Office\16.0\Common' 'QMEnable' 0 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Office\16.0\OSM' 'EnableLogging' 0 $D),
+           (New-TwRegistrySpec 'HKCU:\Software\Policies\Microsoft\Office\16.0\OSM' 'EnableUpload' 0 $D)) }
+
+@{ Id = 'priv.pstelem'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'Logoff'
+   Why = (Get-TwText 'priv.pstelem.why'); Tags = @('powershell', 'telemetry', 'env')
+   Name = (Get-TwText 'priv.pstelem.name')
+   Desc = (Get-TwText 'priv.pstelem.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' 'POWERSHELL_TELEMETRY_OPTOUT' '1' $D 'String') }
+
+@{ Id = 'priv.dotnet'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'Logoff'
+   Why = (Get-TwText 'priv.dotnet.why'); Tags = @('dotnet', 'cli', 'telemetry', 'env')
+   Name = (Get-TwText 'priv.dotnet.name')
+   Desc = (Get-TwText 'priv.dotnet.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' 'DOTNET_CLI_TELEMETRY_OPTOUT' '1' $D 'String') }
+
+@{ Id = 'priv.speech'; Cat = 'privacy'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.speech.why'); Tags = @('speech', 'voice', 'cloud')
+   Name = (Get-TwText 'priv.speech.name')
+   Desc = (Get-TwText 'priv.speech.desc')
+   Reg = @((New-TwRegistrySpec 'HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy' 'HasAccepted' 0 1),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\InputPersonalization' 'AllowInputPersonalization' 0 $D)) }
+
+@{ Id = 'priv.finddevice'; Cat = 'privacy'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.finddevice.why'); Tags = @('location', 'findmydevice', 'policy')
+   Name = (Get-TwText 'priv.finddevice.name')
+   Desc = (Get-TwText 'priv.finddevice.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\FindMyDevice' 'AllowFindMyDevice' 0 $D) }
+
+@{ Id = 'priv.appdiag'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.appdiag.why'); Tags = @('appprivacy', 'diagnostics', 'uwp')
+   Name = (Get-TwText 'priv.appdiag.name')
+   Desc = (Get-TwText 'priv.appdiag.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsGetDiagnosticInfo' 2 $D) }
+
+@{ Id = 'priv.ceip'; Cat = 'privacy'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'priv.ceip.why'); Tags = @('ceip', 'handwriting', 'policy')
+   Name = (Get-TwText 'priv.ceip.name')
+   Desc = (Get-TwText 'priv.ceip.desc')
+   Reg = @((New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' 'CEIPEnable' 0 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\HandwritingErrorReports' 'PreventHandwritingErrorReports' 1 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\TabletPC' 'PreventHandwritingDataSharing' 1 $D)) }
 
 # ------------------------------------------------------------ Интерфейс
 @{ Id = 'ui.classicmenu'; Cat = 'interface'; Rec = $true; Risk = 'Explorer'
@@ -563,6 +860,55 @@ $script:TwCatalog = @(
        ,@(New-TwRegistrySpec $ADV 'DisallowShaking' 1 $D)
    } }
 
+@{ Id = 'ui.finishsetup'; Cat = 'interface'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'ui.finishsetup.why'); Tags = @('oobe', 'nag', 'logon')
+   Name = (Get-TwText 'ui.finishsetup.name')
+   Desc = (Get-TwText 'ui.finishsetup.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' 'DisablePrivacyExperience' 1 $D) }
+
+@{ Id = 'ui.recentapps'; Cat = 'interface'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'Explorer'
+   Why = (Get-TwText 'ui.recentapps.why'); Tags = @('start', 'recent', 'policy')
+   Name = (Get-TwText 'ui.recentapps.name')
+   Desc = (Get-TwText 'ui.recentapps.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' 'HideRecentlyAddedApps' 1 $D) }
+
+@{ Id = 'ui.searchhighlights'; Cat = 'interface'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'None'
+   Why = (Get-TwText 'ui.searchhighlights.why'); Tags = @('search', 'highlights', 'bing')
+   Name = (Get-TwText 'ui.searchhighlights.name')
+   Desc = (Get-TwText 'ui.searchhighlights.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' 'EnableDynamicContentInWSB' 0 $D) }
+
+@{ Id = 'ui.chat'; Cat = 'interface'; Rec = $false; Risk = 'Safe'
+   Os = 'Win11'; MinBuild = 22000; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'Explorer'
+   Why = (Get-TwText 'ui.chat.why'); Tags = @('taskbar', 'teams', 'chat')
+   Name = (Get-TwText 'ui.chat.name')
+   Desc = (Get-TwText 'ui.chat.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Chat' 'ChatIcon' 3 $D) }
+
+@{ Id = 'ui.meetnow'; Cat = 'interface'; Rec = $true; Risk = 'Safe'
+   Os = 'Win10'; MinBuild = 19041; MaxBuild = 21999; Impact = 'Cleanliness'; Reboot = 'Explorer'
+   Why = (Get-TwText 'ui.meetnow.why'); Tags = @('taskbar', 'meetnow', 'win10')
+   Name = (Get-TwText 'ui.meetnow.name')
+   Desc = (Get-TwText 'ui.meetnow.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'HideSCAMeetNow' 1 $D) }
+
+@{ Id = 'ui.news10'; Cat = 'interface'; Rec = $true; Risk = 'Safe'
+   Os = 'Win10'; MinBuild = 19041; MaxBuild = 21999; Impact = 'Cleanliness'; Reboot = 'Explorer'
+   Why = (Get-TwText 'ui.news10.why'); Tags = @('taskbar', 'feeds', 'weather', 'win10')
+   Name = (Get-TwText 'ui.news10.name')
+   Desc = (Get-TwText 'ui.news10.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0 $D) }
+
+@{ Id = 'ui.verbose'; Cat = 'interface'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'ui.verbose.why'); Tags = @('logon', 'shutdown', 'diagnostics')
+   Name = (Get-TwText 'ui.verbose.name')
+   Desc = (Get-TwText 'ui.verbose.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'VerboseStatus' 1 $D) }
+
 # ------------------------------------------------------------- Проводник
 @{ Id = 'exp.thispc'; Cat = 'explorer'; Rec = $true; Risk = 'Safe'
    Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Explorer'
@@ -648,6 +994,97 @@ $script:TwCatalog = @(
    Name = (Get-TwText 'exp.longpaths.name')
    Desc = (Get-TwText 'exp.longpaths.desc')
    Reg = @(New-TwRegistrySpec 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' 'LongPathsEnabled' 1 0) }
+
+@{ Id = 'exp.downloadsgroup'; Cat = 'explorer'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'Explorer'
+   Why = (Get-TwText 'exp.downloadsgroup.why'); Tags = @('downloads', 'grouping', 'explorer')
+   Name = (Get-TwText 'exp.downloadsgroup.name')
+   Desc = (Get-TwText 'exp.downloadsgroup.desc')
+   Test = {
+       $v = Get-TwRegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}\TopViews\{00000000-0000-0000-0000-000000000000}' 'GroupBy'
+       $v -is [string] -and $v -eq ''
+   }
+   Apply = { Set-TwDownloadsFlat $true }
+   Revert = { Set-TwDownloadsFlat $false } }
+
+@{ Id = 'exp.syncads'; Cat = 'explorer'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Cleanliness'; Reboot = 'None'
+   Why = (Get-TwText 'exp.syncads.why'); Tags = @('explorer', 'onedrive', 'ads')
+   Name = (Get-TwText 'exp.syncads.name')
+   Desc = (Get-TwText 'exp.syncads.desc')
+   Reg = @(New-TwRegistrySpec $ADV 'ShowSyncProviderNotifications' 0 1) }
+
+@{ Id = 'exp.fullpath'; Cat = 'explorer'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'exp.fullpath.why'); Tags = @('explorer', 'titlebar', 'path')
+   Name = (Get-TwText 'exp.fullpath.name')
+   Desc = (Get-TwText 'exp.fullpath.desc')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\CabinetState' 'FullPath' 1 0) }
+
+@{ Id = 'exp.navexpand'; Cat = 'explorer'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'exp.navexpand.why'); Tags = @('explorer', 'sidebar', 'folders')
+   Name = (Get-TwText 'exp.navexpand.name')
+   Desc = (Get-TwText 'exp.navexpand.desc')
+   Reg = @(New-TwRegistrySpec $ADV 'NavPaneExpandToCurrentFolder' 1 $D) }
+
+@{ Id = 'exp.multiselect'; Cat = 'explorer'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'exp.multiselect.why'); Tags = @('explorer', 'contextmenu', 'files')
+   Name = (Get-TwText 'exp.multiselect.name')
+   Desc = (Get-TwText 'exp.multiselect.desc')
+   Reg = @(New-TwRegistrySpec 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' 'MultipleInvokePromptMinimum' 100 $D) }
+
+# --------------------------------------------------- Обновления и сеть
+@{ Id = 'upd.nodrivers'; Cat = 'updates'; Rec = $false; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'upd.nodrivers.why'); Tags = @('updates', 'drivers', 'gpu', 'policy')
+   Name = (Get-TwText 'upd.nodrivers.name')
+   Desc = (Get-TwText 'upd.nodrivers.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'ExcludeWUDriversInQualityUpdate' 1 $D) }
+
+@{ Id = 'upd.deferfeature'; Cat = 'updates'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'upd.deferfeature.why'); Tags = @('updates', 'feature', 'defer', 'policy')
+   Name = (Get-TwText 'upd.deferfeature.name')
+   Desc = (Get-TwText 'upd.deferfeature.desc')
+   Reg = @((New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'DeferFeatureUpdates' 1 $D),
+           (New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'DeferFeatureUpdatesPeriodInDays' 60 $D)) }
+
+@{ Id = 'upd.noreboot'; Cat = 'updates'; Rec = $true; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'upd.noreboot.why'); Tags = @('updates', 'reboot', 'policy')
+   Name = (Get-TwText 'upd.noreboot.name')
+   Desc = (Get-TwText 'upd.noreboot.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoRebootWithLoggedOnUsers' 1 $D) }
+
+@{ Id = 'upd.restartnotify'; Cat = 'updates'; Rec = $false; Risk = 'Safe'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Comfort'; Reboot = 'None'
+   Why = (Get-TwText 'upd.restartnotify.why'); Tags = @('updates', 'notifications', 'reboot')
+   Name = (Get-TwText 'upd.restartnotify.name')
+   Desc = (Get-TwText 'upd.restartnotify.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'RestartNotificationsAllowed2' 1 $D) }
+
+@{ Id = 'upd.storeauto'; Cat = 'updates'; Rec = $false; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Latency'; Reboot = 'None'
+   Why = (Get-TwText 'upd.storeauto.why'); Tags = @('store', 'updates', 'background')
+   Name = (Get-TwText 'upd.storeauto.name')
+   Desc = (Get-TwText 'upd.storeauto.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore' 'AutoDownload' 2 $D) }
+
+@{ Id = 'net.dolan'; Cat = 'updates'; Rec = $false; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'net.dolan.why'); Tags = @('network', 'deliveryoptimization', 'p2p', 'lan')
+   Name = (Get-TwText 'net.dolan.name')
+   Desc = (Get-TwText 'net.dolan.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 1 $D) }
+
+@{ Id = 'net.llmnr'; Cat = 'updates'; Rec = $false; Risk = 'Caution'
+   Os = 'Any'; MinBuild = 19041; MaxBuild = [int]::MaxValue; Impact = 'Privacy'; Reboot = 'None'
+   Why = (Get-TwText 'net.llmnr.why'); Tags = @('network', 'dns', 'llmnr', 'multicast')
+   Name = (Get-TwText 'net.llmnr.name')
+   Desc = (Get-TwText 'net.llmnr.desc')
+   Reg = @(New-TwRegistrySpec 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' 'EnableMulticast' 0 $D) }
 
 # --------------------------------------------------------------- Службы
 @{ Id = 'svc.diagtrack'; Cat = 'services'; Rec = $true; Risk = 'Safe'

@@ -38,16 +38,28 @@ foreach ($language in 'en', 'ru') {
     . (Join-Path $app 'Presets.ps1')
     . (Join-Path $app 'Cleanup.ps1')
     . (Join-Path $app 'Mover.ps1')
+    . (Join-Path $app 'Repair.ps1')
     $errors = @(Test-TwCatalog $script:TwCatalog)
     if ($errors.Count) { throw ($errors -join ', ') }
     $presetErrors = @(Test-TwPresets $script:TwPresets $script:TwCatalog)
     if ($presetErrors.Count) { throw ($presetErrors -join ', ') }
     if ($script:TwCleanup.Count -ne 12 -or 'wintemp' -in $script:TwCleanup.Id) { throw 'Cleanup catalog' }
-    foreach ($group in @($script:TwCatalog, $script:TwMoves, $script:TwCleanup)) {
+    if ($script:TwRepairs.Count -ne 12) { throw 'Repair catalog count' }
+    foreach ($r in $script:TwRepairs) {
+        if (-not $r.Why -or $r.Why -match '[\r\n]') { throw "Invalid repair Why $($r.Id)" }
+    }
+    foreach ($t in $script:TwCatalog) {
+        if ($t.EnableOnly) { continue }
+        $hasRevert = [bool]$t.Revert -or [bool]$t.Appx -or [bool]$t.Task -or
+            (@($t.Reg | Where-Object { $null -ne $_.Off }).Count -gt 0 -and @($t.Reg | Where-Object { $null -eq $_.Off }).Count -eq 0) -or
+            (@($t.Svc | Where-Object { $_.Off }).Count -gt 0)
+        if (-not $hasRevert) { throw "Missing revert mechanism on $($t.Id)" }
+    }
+    foreach ($group in @($script:TwCatalog, $script:TwMoves, $script:TwCleanup, $script:TwRepairs)) {
         if (@($group | Group-Object { $_.Id } | Where-Object Count -gt 1).Count) { throw "Duplicate IDs $($group.Id -join ',')" }
         if (@($group | Where-Object { -not $_.Name -or -not $_.Desc -or ($_.Danger -and $_.Rec) }).Count) { throw 'Invalid entry' }
     }
-    "PASS $language ($($script:TwCatalog.Count) tweaks, $($script:TwPresets.Count) presets, $($script:TwCleanup.Count) cleanup, $($script:TwMoves.Count) moves)"
+    "PASS $language ($($script:TwCatalog.Count) tweaks, $($script:TwPresets.Count) presets, $($script:TwCleanup.Count) cleanup, $($script:TwMoves.Count) moves, $($script:TwRepairs.Count) repairs)"
 }
 
 # Validate the schema independently so malformed fixtures cannot hide a Guard regression.
@@ -68,18 +80,19 @@ foreach ($field in $invalidFields.Keys) {
 & {
     function Get-TwSystemInfo([switch]$PlatformOnly) { $fixture }
     $only11 = 'ui.classicmenu', 'ui.widgets', 'ui.left', 'ui.snapflyout', 'exp.compact', 'app.gameassist',
-              'game.windowed', 'ui.recommended', 'ui.endtask', 'exp.home', 'exp.gallery', 'priv.copilot', 'priv.recall'
+              'game.windowed', 'ui.recommended', 'ui.endtask', 'exp.home', 'exp.gallery', 'priv.copilot', 'priv.recall', 'ui.chat'
+    $only10 = 'ui.meetnow', 'ui.news10'
     foreach ($build in 19045, 22631, 26100) {
         $win10 = $build -eq 19045
         $fixture = @{ Os = if ($win10) { 'Win10' } else { 'Win11' }; Build = $build }
         . (Join-Path $app 'Catalog.ps1')
         $issues = @(Test-TwCatalog $script:TwCatalog)
-        if ($issues.Count -or $script:TwCatalog.Count -ne 84) { throw "Catalog $build $issues" }
+        if ($issues.Count -or $script:TwCatalog.Count -ne 126) { throw "Catalog $build $issues ($($script:TwCatalog.Count))" }
         $byId = @{}
         $na = 0
         foreach ($t in $script:TwCatalog) {
             $byId[$t.Id] = $t
-            $expectedNA = ($win10 -and $t.Id -in $only11) -or ($build -lt 26100 -and $t.Id -eq 'priv.recall')
+            $expectedNA = ($win10 -and $t.Id -in $only11) -or ((-not $win10) -and $t.Id -in $only10) -or ($build -lt 26100 -and $t.Id -eq 'priv.recall')
             # Isolate the platform decision from the host's installed apps, services and drivers.
             $probe = $t.Clone()
             foreach ($field in 'Svc', 'Reg', 'Task', 'Appx', 'Available') { $probe.Remove($field) }
@@ -89,9 +102,13 @@ foreach ($field in $invalidFields.Keys) {
             $expected = if ($expectedNA) { 'NA' } else { 'On' }
             if ((Get-TwTweakState $probe) -ne $expected -or $calls.Probes) { throw "$build $($t.Id) platform gate" }
         }
-        foreach ($id in 'ui.classicmenu', 'ui.widgets', 'priv.copilot', 'priv.recall', 'exp.home', 'exp.gallery', 'ui.left') {
+        foreach ($id in 'ui.classicmenu', 'ui.widgets', 'priv.copilot', 'priv.recall', 'exp.home', 'exp.gallery', 'ui.left', 'ui.chat') {
             $state = Get-TwTweakState $byId[$id]
             if (($state -eq 'NA') -ne ($win10 -or ($id -eq 'priv.recall' -and $build -lt 26100))) { throw "$build $id state" }
+        }
+        foreach ($id in 'ui.meetnow', 'ui.news10') {
+            $state = Get-TwTweakState $byId[$id]
+            if (($state -eq 'NA') -ne (-not $win10)) { throw "$build $id win10 state" }
         }
         if (($byId['app.junk'].Appx -contains 'Microsoft.Microsoft3DViewer') -ne $win10 -or
             ($byId['app.junk'].Appx -contains 'Microsoft.Copilot') -eq $win10 -or
@@ -129,7 +146,7 @@ foreach ($field in $invalidFields.Keys) {
         $probe.MinBuild = 1
         $probe.Os = if ($win10) { 'Win11' } else { 'Win10' }
         if ((Get-TwTweakState $probe) -ne 'NA') { throw 'OS mismatch' }
-        "PASS $($fixture.Os) $build ($na platform NA, $(84 - $na) eligible, variants and boundaries)"
+        "PASS $($fixture.Os) $build ($na platform NA, $(126 - $na) eligible, variants and boundaries)"
     }
 }
 . (Join-Path $app 'Catalog.ps1')
@@ -432,7 +449,28 @@ $bad.Remove('Task')
 $bad.Apply = { Set-TwRegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'NoAutoUpdate' 1 }
 $bad.Revert = { throw 'test only' }
 if (-not @(Test-TwCatalog @($bad)).Count) { throw 'Guard missed a protected script block' }
-'PASS protected registry, services, tasks and enable-only actions'
+$bad.Remove('Apply'); $bad.Remove('Revert')
+foreach ($wuDisable in 'NoAutoUpdate', 'DisableWindowsUpdateAccess', 'AUOptions', 'SetDisableUXWUAccess') {
+    $bad.Reg = @(@{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; N = $wuDisable })
+    if (-not @(Test-TwCatalog @($bad)).Count) { throw "Guard accepted WU disable $wuDisable" }
+}
+& {
+    $guiAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null)
+    $selAst = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Select-TwTweaks' }, $true)
+    if (-not $selAst) { throw 'Missing Select-TwTweaks' }
+    . ([scriptblock]::Create($selAst.Extent.Text))
+    $fMap = @{}
+    foreach ($t in $script:TwCatalog) { $fMap[$t.Id] = if ($t.Os -eq 'Win10') { 'NA' } elseif ($t.Id -eq 'game.mpo') { 'On' } else { 'Off' } }
+    $byWhy = @(Select-TwTweaks -Items $script:TwCatalog -Query 'ExcludeWUDriversInQualityUpdate' -StateMap $fMap)
+    if ($byWhy.Count -ne 1 -or $byWhy[0].Id -ne 'upd.nodrivers') { throw 'Search by Why/Id failed' }
+    $byFilter = @(Select-TwTweaks -Items $script:TwCatalog -Impact 'Comfort' -Risk 'Caution' -Reboot 'Reboot' -StateMap $fMap)
+    if (-not ($byFilter.Id -contains 'game.mpo')) { throw 'Impact/Risk/Reboot filter failed' }
+    $byAvail = @(Select-TwTweaks -Items $script:TwCatalog -Os 'Available' -StateMap $fMap)
+    if ($byAvail.Id -contains 'ui.meetnow') { throw 'Available OS filter failed' }
+    $byStateSort = @(Select-TwTweaks -Items $script:TwCatalog -Sort 'StateOn' -StateMap $fMap)
+    if ($byStateSort[0].Id -ne 'game.mpo') { throw 'StateOn sort failed' }
+}
+'PASS protected registry, services, tasks, WU guard, search, filters and sorting'
 
 # Shadow only in this child scope. No Windows restore or export command runs.
 & {
@@ -504,14 +542,75 @@ $cf3 = @(Get-TwPresetConflicts @('gaming', 'privacy'))
 if ($cf1.Count -ne 1 -or $cf2.Count -ne 1 -or $cf3.Count -ne 0) { throw 'Preset conflict detection' }
 $merged = Resolve-TwPresetSelection -PresetIds @('gaming', 'privacy') -Catalog $script:TwCatalog -IncludeUnavailable
 if ($merged.Conflicts.Count -ne 0 -or $merged.TweakIds.Count -ne @($merged.TweakIds | Select-Object -Unique).Count) { throw 'Preset merge dedup' }
-# Custom preset must filter out Security and NA tweaks on resolution.
+# Custom preset must filter out Security, ConfirmOnly, Appx and NA tweaks on resolution and settings load.
 $savedCustom = @($script:TwSettings.customTweaks)
-$script:TwSettings.customTweaks = @('sec.defender', 'sec.cloud', 'perf.menudelay', 'priv.recall')
-$fakeStates = @{ 'sec.defender' = 'On'; 'sec.cloud' = 'On'; 'perf.menudelay' = 'Off'; 'priv.recall' = 'NA' }
+$script:TwSettings.customTweaks = @('app.junk')
+$tamperedErrors = @(Test-TwPresets $script:TwPresets $script:TwCatalog)
+if (-not ($tamperedErrors -like '*custom app.junk*')) { throw 'Test-TwPresets accepted app.junk in customTweaks' }
+$script:TwSettings.customTweaks = @('sec.defender', 'sec.cloud', 'app.junk', 'game.powerthrottle', 'perf.menudelay', 'priv.recall')
+$fakeStates = @{ 'sec.defender' = 'On'; 'sec.cloud' = 'On'; 'app.junk' = 'Off'; 'game.powerthrottle' = 'Off'; 'perf.menudelay' = 'Off'; 'priv.recall' = 'NA' }
 $customRes = Resolve-TwPresetSelection -PresetIds @('custom') -Catalog $script:TwCatalog -StateMap $fakeStates
+if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudelay') { throw 'Custom security/Appx/ConfirmOnly/NA filter' }
+& {
+    $tempRoot = Join-Path $PSScriptRoot ('tw-cfg-' + [guid]::NewGuid().ToString('N'))
+    $prevRoot = $script:TwRoot
+    $prevSettings = $script:TwSettings
+    try {
+        [void][IO.Directory]::CreateDirectory((Join-Path $tempRoot 'config'))
+        $badJson = @{
+            language = 'ru'
+            activePreset = 'custom'
+            customTweaks = @('app.junk', 'app.xbox', 'game.powerthrottle', 'sec.defender', 'unknown.tweak', 'perf.menudelay')
+        } | ConvertTo-Json
+        [IO.File]::WriteAllText((Join-Path $tempRoot 'config\settings.json'), $badJson, [Text.Encoding]::UTF8)
+        $script:TwRoot = $tempRoot
+        Initialize-TwSettings -DeferVolumes
+        if ($script:TwSettings.customTweaks.Count -ne 1 -or $script:TwSettings.customTweaks[0] -ne 'perf.menudelay') {
+            throw "customTweaks load filter failed: $($script:TwSettings.customTweaks -join ',')"
+        }
+        if (@(Test-TwPresets $script:TwPresets $script:TwCatalog).Count) { throw 'Filtered customTweaks failed Test-TwPresets' }
+    } finally {
+        $script:TwRoot = $prevRoot
+        $script:TwSettings = $prevSettings
+        Set-TwDataPaths $root
+        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+# Verify GUI Invoke-TwPresetApply blocks app.junk and ignores -SkipPrompt on Caution/Appx/ConfirmOnly.
+& {
+    $guiAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $app 'Tweaker.ps1'), [ref]$null, [ref]$null)
+    $fnAst = $guiAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-TwPresetApply' }, $true)
+    if (-not $fnAst) { throw 'Missing Invoke-TwPresetApply' }
+    . ([scriptblock]::Create($fnAst.Extent.Text))
+    $script:IsAdmin = $true
+    $prompts = [Collections.Generic.List[string]]::new()
+    $jobs = [Collections.Generic.List[string]]::new()
+    function Show-TwMessage([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Information') {
+        $prompts.Add("$Buttons|$Icon|$Text")
+        return 'No'
+    }
+    function Get-TwItemState([string]$Id) { return 'Off' }
+    function Start-TwJob([string]$Title) { $jobs.Add($Title) }
+    function Save-TwPresetSettings {}
+    function Show-TwPage([string]$Key) {}
+
+    $junkItem = $script:TwCatalog | Where-Object { $_.Id -eq 'app.junk' } | Select-Object -First 1
+    $fakeJunkSel = [pscustomobject]@{ Conflicts = @(); Presets = @((Get-TwPreset 'custom')); Tweaks = @($junkItem); AvailableCount = 1 }
+    $appliedJunk = Invoke-TwPresetApply -PresetIds @('custom') -Selection $fakeJunkSel -SkipPrompt
+    if ($appliedJunk -or $jobs.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'OK|Warning|*app.junk*') {
+        throw "app.junk was not blocked in Invoke-TwPresetApply -SkipPrompt ($appliedJunk, jobs=$($jobs.Count), prompts=$prompts)"
+    }
+
+    $prompts.Clear()
+    $cautionItem = $script:TwCatalog | Where-Object { $_.Id -eq 'game.mpo' } | Select-Object -First 1
+    $fakeCautionSel = [pscustomobject]@{ Conflicts = @(); Presets = @((Get-TwPreset 'custom')); Tweaks = @($cautionItem); AvailableCount = 1 }
+    $appliedCaution = Invoke-TwPresetApply -PresetIds @('custom') -Selection $fakeCautionSel -SkipPrompt
+    if ($appliedCaution -or $jobs.Count -ne 0 -or $prompts.Count -ne 1 -or $prompts[0] -notlike 'YesNo|Warning*') {
+        throw "-SkipPrompt bypassed confirmation for Caution tweak ($appliedCaution, jobs=$($jobs.Count), prompts=$prompts)"
+    }
+}
 $script:TwSettings.customTweaks = $savedCustom
-if ($customRes.TweakIds.Count -ne 1 -or $customRes.TweakIds[0] -ne 'perf.menudelay') { throw 'Custom security/NA filter' }
-'PASS presets schema, Guard, security exclusion, laptop/work rules, merge and conflicts'
+'PASS presets schema, Guard, security/Appx/ConfirmOnly exclusion, settings.json filter, -SkipPrompt safety, merge and conflicts'
 
 foreach ($loc in 'ru', 'en') {
     $script:TwSettings.language = $loc

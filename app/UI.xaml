@@ -88,13 +88,13 @@
     <!-- навигация -->
     <Style x:Key="Nav" TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="#C9CEDA"/>
-      <Setter Property="Padding" Value="14,9"/>
-      <Setter Property="Margin" Value="0,1"/>
+      <Setter Property="Padding" Value="10,3.5"/>
+      <Setter Property="Margin" Value="0,0.5"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="b" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
+            <Border x:Name="b" CornerRadius="7" Background="Transparent" Padding="{TemplateBinding Padding}">
               <ContentPresenter/>
             </Border>
             <ControlTemplate.Triggers>
@@ -104,6 +104,23 @@
                 <Setter Property="Foreground" Value="White"/>
               </Trigger>
             </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="NavHeader" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#636D82"/>
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Padding" Value="10,7,6,2"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border Padding="{TemplateBinding Padding}">
+              <ContentPresenter/>
+            </Border>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -124,16 +141,16 @@
 
     <!-- ЛЕВАЯ ПАНЕЛЬ -->
     <Border Grid.Column="0" Background="#0B0D11" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
-      <DockPanel Margin="14,18,14,14">
-        <StackPanel DockPanel.Dock="Top" Margin="6,0,0,18">
-          <TextBlock Text="WIN11 TWEAKER" FontSize="19" FontWeight="Bold" Foreground="White"/>
-          <TextBlock x:Name="SubTitle" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+      <DockPanel Margin="10,10,10,10">
+        <StackPanel DockPanel.Dock="Top" Margin="6,0,0,6">
+          <TextBlock Text="WIN11 TWEAKER" FontSize="17" FontWeight="Bold" Foreground="White"/>
+          <TextBlock x:Name="SubTitle" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,1,0,0"/>
         </StackPanel>
-        <Border DockPanel.Dock="Bottom" Background="#12161D" CornerRadius="10" Padding="12" Margin="0,12,0,0">
+        <Border DockPanel.Dock="Bottom" Background="#12161D" CornerRadius="9" Padding="10,7" Margin="0,6,0,0">
           <StackPanel>
-            <TextBlock x:Name="DiskLabel" Foreground="{StaticResource Muted}" FontSize="12"/>
-            <TextBlock x:Name="DiskText" Text="…" FontSize="13" FontWeight="SemiBold" Margin="0,2,0,6" TextWrapping="Wrap"/>
-            <ProgressBar x:Name="DiskBar" Height="6" Maximum="100" Background="#232935" Foreground="#4F8CFF" BorderThickness="0"/>
+            <TextBlock x:Name="DiskLabel" Foreground="{StaticResource Muted}" FontSize="11.5"/>
+            <TextBlock x:Name="DiskText" Text="…" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,5" TextWrapping="Wrap"/>
+            <ProgressBar x:Name="DiskBar" Height="5" Maximum="100" Background="#232935" Foreground="#4F8CFF" BorderThickness="0"/>
           </StackPanel>
         </Border>
         <ListBox x:Name="NavList" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource Nav}"
@@ -197,11 +214,13 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="220"/>
+              <ColumnDefinition Width="200"/>
+              <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="LogTitle" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center"/>
             <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="{StaticResource Muted}" Margin="14,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <ProgressBar x:Name="Progress" Grid.Column="2" Height="6" Maximum="100" Background="#232935" Foreground="#4F8CFF" BorderThickness="0" VerticalAlignment="Center"/>
+            <Button x:Name="BtnCancelJob" Grid.Column="3" Style="{StaticResource BtnDanger}" Padding="10,3" Margin="10,0,0,0" FontSize="11.5" Visibility="Collapsed"/>
           </Grid>
           <TextBox x:Name="LogBox" IsReadOnly="True" Background="Transparent" Foreground="#AEB6C6" BorderThickness="0"
                    FontFamily="Cascadia Mono, Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap"

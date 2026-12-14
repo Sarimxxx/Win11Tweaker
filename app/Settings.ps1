@@ -31,6 +31,21 @@ function Set-TwDataPaths([string]$Root) {
     $script:TwBackupDir = Join-Path $Root 'backups'
 }
 
+function Sync-TwCustomTweaks([object[]]$Catalog) {
+    if (-not $script:TwSettings -or -not $Catalog -or -not $Catalog.Count) { return }
+    $allowed = @{}
+    foreach ($t in $Catalog) {
+        if (-not $t.Id) { continue }
+        if ($t.Risk -eq 'Security' -or $t.EnableOnly -or $t.ConfirmOnly -or $t.Appx) { continue }
+        $allowed[$t.Id] = $true
+    }
+    $script:TwSettings.customTweaks = @(
+        @(foreach ($id in @($script:TwSettings.customTweaks)) {
+            if ($id -is [string] -and $allowed.ContainsKey($id)) { $id }
+        }) | Select-Object -Unique
+    )
+}
+
 function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
     $fallback = Join-Path $env:LOCALAPPDATA 'Win11Tweaker'
     $script:TwVolumes = @()
@@ -43,6 +58,7 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         activePreset = ''
         addonPresets = @()
         customTweaks = @()
+        powerThrottleExe = ''
     }
     # Keep the manifest with the settings even when the next launch is elevated.
     $root = $script:TwRoot
@@ -75,8 +91,12 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             if ($null -ne $saved.customTweaks) {
                 $script:TwSettings.customTweaks = @($saved.customTweaks | Where-Object { $_ -is [string] -and $_ -match '^[a-z0-9._-]+$' } | Select-Object -Unique)
             }
+            if ($saved.powerThrottleExe -is [string] -and $saved.powerThrottleExe -match '^[A-Za-z]:\\[^"<>|*?]+\.exe$' -and $saved.powerThrottleExe -notmatch '(^|[\\/])\.\.([\\/]|$)') {
+                $script:TwSettings.powerThrottleExe = $saved.powerThrottleExe
+            }
         } catch { Write-Warning (Get-TwText 'settings.invalid') }
     }
+    if ($script:TwCatalog) { Sync-TwCustomTweaks $script:TwCatalog }
     Set-TwDataPaths $root
     if (-not $Writable) { return }
     try {
