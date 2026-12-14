@@ -793,8 +793,13 @@ $beforeDryRun = @(Get-TwDataFingerprint) -join ';'
 $driftJson = & (Join-Path $app 'Tweaker.ps1') -DriftCheck -Json -Language en
 if ($LASTEXITCODE -or ([string]$driftJson).Trim() -notmatch '^\[') { throw 'Drift CLI' }
 foreach ($action in @(@{Apply='Recommended'}, @{Apply='sec.fileext'}, @{Revert='sec.fileext'}, @{Preset='safe'}, @{Revert='All'})) {
-    $jsonPlan = & (Join-Path $app 'Tweaker.ps1') @action -WhatIf -Json -Language en
-    if ($LASTEXITCODE -or ([string]$jsonPlan).Trim() -notmatch '^\[') { throw 'CLI dry run' }
+    $output = @(& (Join-Path $app 'Tweaker.ps1') @action -WhatIf -Json -Language en 2>&1)
+    $cliErrors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+    # A host without eligible tweaks (for example Windows Server on CI) must report an empty mode, not a plan.
+    if ($action.Preset -and $LASTEXITCODE -eq 1 -and $cliErrors.Count -eq 1 -and
+        $cliErrors[0].Exception.Message -ceq (Get-TwText 'cli.presetEmpty')) { continue }
+    $jsonPlan = @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join [Environment]::NewLine
+    if ($LASTEXITCODE -or $cliErrors.Count -or $jsonPlan.Trim() -notmatch '^\[') { throw 'CLI dry run' }
     $rows = @($jsonPlan | ConvertFrom-Json | ForEach-Object { $_ })
     foreach ($row in $rows) {
         if ($row.Before -eq $script:D -or $row.After -eq $script:D -or -not $row.Path -or -not $row.Reboot -or $row.Id -notin $script:TwCatalog.Id -or $row.Before -ceq $row.After) { throw 'Incomplete plan' }
