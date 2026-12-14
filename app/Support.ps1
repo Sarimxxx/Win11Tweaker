@@ -207,6 +207,153 @@ function Show-TwSupportReminder($Result) {
     if (Test-TwSupportDue $Result) { Show-TwSupport -Automatic }
 }
 
+function Get-TwSupporters {
+    param([string]$Path = '')
+    try {
+        if (-not $Path) { $Path = Join-Path $script:TwRoot 'config\supporters.json' }
+        if (-not [IO.File]::Exists($Path)) { return @() }
+        $raw = [IO.File]::ReadAllText($Path)
+        if ($raw -notmatch '^\s*\[') { return @() }
+        $parsed = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+        $names = [Collections.Generic.List[string]]::new()
+        $seen = @{}
+        foreach ($entry in @($parsed)) {
+            if ($entry -isnot [string]) { continue }
+            $clean = $entry.Trim()
+            if (-not $clean -or $clean.Length -gt 80 -or $clean -match '[\x00-\x1F]') { continue }
+            $key = $clean.ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $names.Add($clean)
+        }
+        return $names.ToArray()
+    } catch { return @() }
+}
+
+function Show-TwSupportPage {
+    param([string]$SupportersPath = '')
+    $ui.PageTitle.Text = Get-TwText 'support.title'
+    $ui.PageHint.Text = Get-TwText 'support.pageHint'
+
+    Add-TwHeader (Get-TwText 'support.whereHeader')
+    $whereCard = New-TwCard 'SurfaceSelected'
+    $whereCard.BorderBrush = Get-TwBrush 'Accent'
+    $whereSp = [Windows.Controls.StackPanel]::new()
+    $w1 = New-TwTextBlock ('• ' + (Get-TwText 'support.whereSign')) 14 'TextPrimary'
+    $w1.Margin = New-TwThickness 0 0 0 6
+    [void]$whereSp.Children.Add($w1)
+    $w2 = New-TwTextBlock ('• ' + (Get-TwText 'support.whereDev')) 14 'TextPrimary'
+    [void]$whereSp.Children.Add($w2)
+    $whereCard.Child = $whereSp
+    Add-TwContent $whereCard
+
+    Add-TwHeader (Get-TwText 'support.methodsHeader')
+    $methods = @(Get-TwDonationMethods)
+    if (-not $methods.Count) {
+        $emptyCard = New-TwCard 'SurfaceMuted'
+        $emptyCard.Child = New-TwTextBlock (Get-TwText 'support.noMethods') 13.5 'TextSecondary'
+        Add-TwContent $emptyCard
+    } else {
+        foreach ($method in $methods) {
+            if ($method.Type -eq 'link') {
+                $link = New-TwLinkButton $method.Title $method.Url
+                $link.HorizontalAlignment = 'Left'; $link.Margin = New-TwThickness 0 3 0 3
+                Add-TwContent $link
+                continue
+            }
+            $card = New-TwCard
+            $stack = [Windows.Controls.StackPanel]::new(); $card.Child = $stack
+            $label = if ($method.Type -eq 'card') { Get-TwText 'support.card' } else { Get-TwText 'support.phone' }
+            [void]$stack.Children.Add((New-TwTextBlock ($method.Title + ' · ' + $label) 14 'Accent' 'SemiBold'))
+            $value = New-TwTextBlock (Format-TwMaskedNumber $method.Number) 17 'TextPrimary'
+            $value.VerticalAlignment = 'Center'; $value.Margin = New-TwThickness 0 0 16 0
+            $reveal = New-TwButton (Get-TwText 'support.show')
+            $reveal.Tag = @{ Value = $value; Number = $method.Number; Open = $false }
+            $reveal.Add_Click({
+                param($sender, $e)
+                $info = $sender.Tag
+                $info.Open = -not $info.Open
+                $info.Value.Text = if ($info.Open) { $info.Number } else { Format-TwMaskedNumber $info.Number }
+                $sender.Content = if ($info.Open) { Get-TwText 'support.hide' } else { Get-TwText 'support.show' }
+            })
+            $copy = New-TwButton (Get-TwText 'support.copy'); $copy.Tag = $method.Number
+            $copy.Add_Click({
+                param($sender, $e)
+                try {
+                    Copy-TwSupportNumber $sender.Tag
+                    $sender.Content = Get-TwText 'support.copied'
+                } catch { [void](Show-TwMessage (Get-TwText 'support.clipboardError')) }
+            })
+            $row = New-TwRow @($value, $reveal, $copy); $row.Margin = New-TwThickness 0 6 0 0
+            [void]$stack.Children.Add($row)
+            if ($method.Note) { [void]$stack.Children.Add((New-TwTextBlock $method.Note 12.5 'Muted')) }
+            Add-TwContent $card
+        }
+    }
+
+    $supporters = @(Get-TwSupporters -Path $SupportersPath)
+    if ($supporters.Count -gt 0) {
+        Add-TwHeader (Get-TwText 'support.supportersHeader')
+        Add-TwContent (New-TwTextBlock (Get-TwText 'support.supportersNote') 13 'TextSecondary')
+        $supCard = New-TwCard
+        $wrap = [Windows.Controls.WrapPanel]::new()
+        foreach ($supName in $supporters) {
+            $b = New-TwBadge $supName 'SurfaceSecondary' 'TextPrimary'
+            $b.Margin = New-TwThickness 0 4 8 4
+            [void]$wrap.Children.Add($b)
+        }
+        $supCard.Child = $wrap
+        Add-TwContent $supCard
+    }
+}
+
+function Test-TwStarPromptDue($Result) {
+    if (-not $Result -or -not $Result.Success -or [int]$Result.Applied -le 0) { return $false }
+    if ($script:TwSettings.starPromptDismissed) { return $false }
+    if ($script:StarPromptPending) { return $false }
+    return $true
+}
+
+function Set-TwStarPromptDismissed {
+    $script:TwSettings.starPromptDismissed = $true
+    $script:StarPromptPending = $false
+    if (-not $SelfTest) {
+        try { Save-TwSettings } catch {}
+    }
+}
+
+function New-TwStarPromptCard([scriptblock]$OnDismiss = $null) {
+    $repo = Get-TwReleaseRepo
+    $repoUrl = if ($repo) { "https://github.com/$repo" } else { '' }
+    $card = New-TwCard 'SurfaceSelected'
+    $card.BorderBrush = Get-TwBrush 'Accent'
+    $dock = [Windows.Controls.DockPanel]::new()
+    $btns = [Windows.Controls.StackPanel]::new(); $btns.Orientation = 'Horizontal'; $btns.VerticalAlignment = 'Center'
+    $btnOpen = New-TwLinkButton (Get-TwText 'star.open') $repoUrl
+    $btnOpen.Tag = $repoUrl
+    $btnOpen.Add_Click({
+        Set-TwStarPromptDismissed
+    })
+    $btnDismiss = New-TwButton (Get-TwText 'star.dismiss')
+    $btnDismiss.Margin = New-TwThickness 8 0 0 0
+    $btnDismiss.Tag = @{ Card = $card; Callback = $OnDismiss }
+    $btnDismiss.Add_Click({
+        param($sender, $e)
+        Set-TwStarPromptDismissed
+        $sender.Tag.Card.Visibility = 'Collapsed'
+        if ($sender.Tag.Callback) { & $sender.Tag.Callback }
+    })
+    [void]$btns.Children.Add($btnOpen)
+    [void]$btns.Children.Add($btnDismiss)
+    [Windows.Controls.DockPanel]::SetDock($btns, 'Right')
+    [void]$dock.Children.Add($btns)
+    $txt = New-TwTextBlock (Get-TwText 'star.prompt') 13.5 'TextPrimary'
+    $txt.VerticalAlignment = 'Center'; $txt.Margin = New-TwThickness 0 0 12 0
+    [void]$dock.Children.Add($txt)
+    $card.Child = $dock
+    return $card
+}
+
 function Show-TwAbout {
     $ui.PageTitle.Text = Get-TwText 'nav.about'
     $ui.PageHint.Text = (Get-TwText 'about.version') -f $script:TwVersion

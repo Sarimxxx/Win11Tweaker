@@ -420,7 +420,143 @@ function Update-TwMetricTable($View) {
     . (Join-Path $AppDir 'Metrics.ps1')
     $before = $View.Before.SelectedItem; $after = $View.After.SelectedItem
     $View.Table.ItemsSource = @(Compare-TwMetrics $before $after)
-    $View.Export.IsEnabled = $null -ne $before -and $null -ne $after -and $before.CapturedUtc -lt $after.CapturedUtc
+    $canExport = ($null -ne $before -and $null -ne $after -and $before.CapturedUtc -lt $after.CapturedUtc)
+    $View.Export.IsEnabled = $canExport
+    if ($View.SaveCard) { $View.SaveCard.IsEnabled = $canExport }
+}
+
+function New-TwResultCardVisual($Before, $After) {
+    $metricsFile = if ($AppDir) { Join-Path $AppDir 'Metrics.ps1' } else { Join-Path $script:TwRoot 'app\Metrics.ps1' }
+    . $metricsFile
+    $rows = @(Compare-TwMetrics $Before $After)
+    $repo = if (Get-Command Get-TwReleaseRepo -ErrorAction SilentlyContinue) { Get-TwReleaseRepo } else { '' }
+    $repoLink = if ($repo) { "https://github.com/$repo" } else { 'Win11 Tweaker' }
+    $langInfo = if (Get-Command Get-TwLanguageInfo -ErrorAction SilentlyContinue) { Get-TwLanguageInfo $script:TwSettings.language } else { $null }
+    $font = [Windows.Media.FontFamily]::new($(if ($langInfo -and $langInfo.Font) { $langInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
+    $bgBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(24, 27, 33))
+    $cardBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(35, 39, 48))
+    $lineBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(58, 65, 78))
+    $fgBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(243, 244, 246))
+    $mutedBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(166, 174, 188))
+    $accentBrush = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(76, 194, 255))
+
+    $root = [Windows.Controls.Border]::new()
+    $root.Width = 1200; $root.Height = 630
+    $root.Background = $bgBrush
+    $root.Padding = [Windows.Thickness]::new(48, 40, 48, 36)
+    $dock = [Windows.Controls.DockPanel]::new()
+    $root.Child = $dock
+
+    $header = [Windows.Controls.DockPanel]::new(); $header.Margin = [Windows.Thickness]::new(0, 0, 0, 28)
+    $titleStack = [Windows.Controls.StackPanel]::new()
+    $tMain = [Windows.Controls.TextBlock]::new()
+    $tMain.Text = 'Win11 Tweaker'; $tMain.FontFamily = $font; $tMain.FontSize = 34; $tMain.FontWeight = [Windows.FontWeights]::Bold; $tMain.Foreground = $fgBrush
+    $tSub = [Windows.Controls.TextBlock]::new()
+    $tSub.Text = (Get-TwText 'metrics.share'); $tSub.FontFamily = $font; $tSub.FontSize = 20; $tSub.Foreground = $accentBrush; $tSub.Margin = [Windows.Thickness]::new(0, 4, 0, 0)
+    [void]$titleStack.Children.Add($tMain); [void]$titleStack.Children.Add($tSub)
+    [void]$header.Children.Add($titleStack)
+    [Windows.Controls.DockPanel]::SetDock($header, 'Top')
+    [void]$dock.Children.Add($header)
+
+    $footer = [Windows.Controls.DockPanel]::new(); $footer.Margin = [Windows.Thickness]::new(0, 24, 0, 0)
+    $fLeft = [Windows.Controls.TextBlock]::new()
+    $fLeft.Text = $repoLink; $fLeft.FontFamily = $font; $fLeft.FontSize = 18; $fLeft.Foreground = $accentBrush
+    $fRight = [Windows.Controls.TextBlock]::new()
+    $fRight.Text = 'v' + $script:TwVersion; $fRight.FontFamily = $font; $fRight.FontSize = 18; $fRight.Foreground = $mutedBrush
+    [Windows.Controls.DockPanel]::SetDock($fRight, 'Right')
+    [void]$footer.Children.Add($fRight); [void]$footer.Children.Add($fLeft)
+    [Windows.Controls.DockPanel]::SetDock($footer, 'Bottom')
+    [void]$dock.Children.Add($footer)
+
+    $grid = [Windows.Controls.Primitives.UniformGrid]::new()
+    $grid.Columns = 2; $grid.Rows = 3
+    $texts = [Collections.Generic.List[string]]::new()
+    $texts.Add('Win11 Tweaker')
+    $texts.Add((Get-TwText 'metrics.share'))
+    $texts.Add($repoLink)
+    foreach ($r in $rows) {
+        $tile = [Windows.Controls.Border]::new()
+        $tile.Background = $cardBrush; $tile.BorderBrush = $lineBrush; $tile.BorderThickness = [Windows.Thickness]::new(1)
+        $tile.CornerRadius = [Windows.CornerRadius]::new(10); $tile.Padding = [Windows.Thickness]::new(24, 18, 24, 18)
+        $tile.Margin = [Windows.Thickness]::new(8)
+        $sp = [Windows.Controls.StackPanel]::new(); $sp.VerticalAlignment = 'Center'
+        $mLbl = [Windows.Controls.TextBlock]::new()
+        $mLbl.Text = $r.Metric; $mLbl.FontFamily = $font; $mLbl.FontSize = 16; $mLbl.Foreground = $mutedBrush
+        $valLine = "$($r.Before)  →  $($r.After)"
+        $mVal = [Windows.Controls.TextBlock]::new()
+        $mVal.Text = $valLine; $mVal.FontFamily = $font; $mVal.FontSize = 24; $mVal.FontWeight = [Windows.FontWeights]::SemiBold; $mVal.Foreground = $fgBrush
+        $mVal.Margin = [Windows.Thickness]::new(0, 8, 0, 0)
+        [void]$sp.Children.Add($mLbl); [void]$sp.Children.Add($mVal)
+        $tile.Child = $sp
+        [void]$grid.Children.Add($tile)
+        $texts.Add($r.Metric)
+        $texts.Add($valLine)
+    }
+    [void]$dock.Children.Add($grid)
+    return [pscustomobject]@{ Visual = $root; Texts = $texts.ToArray(); Width = 1200; Height = 630 }
+}
+
+function Save-TwResultCardPng($Before, $After, [string]$Path) {
+    $card = New-TwResultCardVisual $Before $After
+    $el = $card.Visual
+    $size = [Windows.Size]::new($card.Width, $card.Height)
+    $el.Measure($size)
+    $el.Arrange([Windows.Rect]::new(0, 0, $card.Width, $card.Height))
+    $el.UpdateLayout()
+    $bmp = [Windows.Media.Imaging.RenderTargetBitmap]::new($card.Width, $card.Height, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $bmp.Render($el)
+    $enc = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write)
+    try { $enc.Save($fs) } finally { $fs.Dispose() }
+    return $card
+}
+
+function New-TwAppsConfirmWindow([object[]]$Apps) {
+    $dlg = [Windows.Window]::new()
+    if ($win -and $win.IsVisible) { $dlg.Owner = $win }
+    $dlg.Title = Get-TwText 'sw.licenseTitle'
+    $dlg.WindowStartupLocation = 'CenterOwner'
+    $dlg.Background = Get-TwBrush 'BgBase'; $dlg.Foreground = Get-TwBrush 'TextPrimary'
+    $langInfo = Get-TwLanguageInfo $script:TwSettings.language
+    $dlg.FontFamily = [Windows.Media.FontFamily]::new($(if ($langInfo -and $langInfo.Font) { $langInfo.Font } else { 'Segoe UI Variable, Segoe UI' }))
+    $dlg.FontSize = 14
+    if ($win -and $win.Resources) { $dlg.Resources = $win.Resources }
+    if (Get-Command Enable-TwDialogEsc -ErrorAction SilentlyContinue) { Enable-TwDialogEsc $dlg }
+    $dlg.Width = 580; $dlg.MinWidth = 460; $dlg.MinHeight = 300
+    $dlg.SizeToContent = 'Height'; $dlg.MaxHeight = [math]::Min(640, [Windows.SystemParameters]::WorkArea.Height)
+    $dlg.ShowInTaskbar = $false
+
+    $dock = [Windows.Controls.DockPanel]::new(); $dock.Margin = New-TwThickness 24 20 24 16
+    $dlg.Content = $dock
+    $head = [Windows.Controls.StackPanel]::new()
+    [void]$head.Children.Add((New-TwTextBlock (Get-TwText 'sw.licenseTitle') 20 'TextPrimary' 'SemiBold'))
+    $lic = New-TwTextBlock (Get-TwText 'sw.licensePrompt') 13.5 'TextSecondary'
+    $lic.Margin = New-TwThickness 0 8 0 12
+    [void]$head.Children.Add($lic)
+    [Windows.Controls.DockPanel]::SetDock($head, 'Top'); [void]$dock.Children.Add($head)
+
+    $footer = [Windows.Controls.StackPanel]::new(); $footer.Orientation = 'Horizontal'; $footer.HorizontalAlignment = 'Right'; $footer.Margin = New-TwThickness 0 14 0 0
+    $cancel = New-TwButton (Get-TwText 'plan.cancel'); $cancel.IsCancel = $true
+    $cancel.Add_Click({ param($s,$e) [Windows.Window]::GetWindow($s).DialogResult = $false })
+    $ok = New-TwButton ((Get-TwText 'sw.installBtn') -f @($Apps).Count) 'BtnAccent'; $ok.IsDefault = $true; $ok.Margin = New-TwThickness 8 0 0 0
+    $ok.Add_Click({ param($s,$e) [Windows.Window]::GetWindow($s).DialogResult = $true })
+    [void]$footer.Children.Add($cancel); [void]$footer.Children.Add($ok)
+    [Windows.Controls.DockPanel]::SetDock($footer, 'Bottom'); [void]$dock.Children.Add($footer)
+
+    $scroll = [Windows.Controls.ScrollViewer]::new(); $scroll.VerticalScrollBarVisibility = 'Auto'
+    if (Get-Command Enable-TwSmoothScroll -ErrorAction SilentlyContinue) { Enable-TwSmoothScroll $scroll }
+    $body = [Windows.Controls.StackPanel]::new(); $scroll.Content = $body
+    foreach ($app in @($Apps)) {
+        $c = New-TwCard
+        $sp = [Windows.Controls.StackPanel]::new()
+        [void]$sp.Children.Add((New-TwTextBlock "$($app.Name)  ($($app.Id))" 13.5 'TextPrimary' 'SemiBold'))
+        if ($app.What) { [void]$sp.Children.Add((New-TwTextBlock $app.What 12.5 'TextSecondary')) }
+        $c.Child = $sp
+        [void]$body.Children.Add($c)
+    }
+    [void]$dock.Children.Add($scroll)
+    return $dlg
 }
 
 function Show-TwResults {
@@ -432,15 +568,21 @@ function Show-TwResults {
         Start-TwJob (Get-TwText 'metrics.capture') 'Save-TwMetrics (Get-TwMetrics); $true' @{} {
             param($ok)
             if ($ok -ne $true) { [void](Show-TwMessage (Get-TwText 'plan.failed')) }
+            if ($ok -eq $true -and $script:TwSettings.pendingAfterMetrics) {
+                $script:TwSettings.pendingAfterMetrics = $false
+                try { Save-TwSettings } catch {}
+            }
             Show-TwPage 'results'
         }
     })
     $export = New-TwButton (Get-TwText 'metrics.export')
     $export.IsEnabled = $false
-    Add-TwContent (New-TwRow @($capture, $export))
+    $saveCard = New-TwButton (Get-TwText 'metrics.saveCard')
+    $saveCard.IsEnabled = $false
+    Add-TwContent (New-TwRow @($capture, $export, $saveCard))
     $samples = @(Get-TwMetricHistory)
     if ($samples.Count -lt 2) { Add-TwContent (New-TwTextBlock (Get-TwText 'metrics.empty') 13.5 'TextSecondary') }
-    $view = @{ Export = $export }
+    $view = @{ Export = $export; SaveCard = $saveCard }
     $selectors = @(foreach ($side in 'Before','After') {
         $pick = [Windows.Controls.ComboBox]::new()
         $pick.ItemsSource = $samples; $pick.DisplayMemberPath = 'CapturedUtc'
@@ -465,6 +607,18 @@ function Show-TwResults {
         try {
             $text = ConvertTo-TwMetricsMarkdown $sender.Tag.Before.SelectedItem $sender.Tag.After.SelectedItem
             [IO.File]::WriteAllText($dialog.FileName, $text, [Text.UTF8Encoding]::new($false))
+        } catch { [void](Show-TwMessage $_.Exception.Message) }
+    })
+    $saveCard.Tag = $view
+    $saveCard.Add_Click({
+        param($sender,$e)
+        $dialog = [Microsoft.Win32.SaveFileDialog]::new(); $dialog.DefaultExt = '.png'
+        $dialog.FileName = 'Win11Tweaker-Result.png'
+        $dialog.Filter = (Get-TwText 'metrics.cardFilter') + '|*.png'
+        if ($dialog.ShowDialog($win) -ne $true) { return }
+        try {
+            $null = Save-TwResultCardPng $sender.Tag.Before.SelectedItem $sender.Tag.After.SelectedItem $dialog.FileName
+            [void](Show-TwMessage ((Get-TwText 'metrics.cardSaved') -f $dialog.FileName))
         } catch { [void](Show-TwMessage $_.Exception.Message) }
     })
     Update-TwMetricTable $view
@@ -645,6 +799,24 @@ function Show-TwSettings {
     })
     Add-TwContent (New-TwRow @($updates))
     Add-TwContent (New-TwTextBlock (Get-TwText 'settings.network') 12.5 'Muted')
+
+    $wingetOpt = [Windows.Controls.CheckBox]::new(); $wingetOpt.Style = $win.FindResource('Check')
+    $wingetOpt.Content = Get-TwText 'settings.wingetEnable'; $wingetOpt.Margin = New-TwThickness 0 12 0 0
+    $wingetOpt.IsChecked = [bool]$script:TwSettings.wingetEnabled
+    if (Get-Command Set-TwAutomationName -ErrorAction SilentlyContinue) { Set-TwAutomationName $wingetOpt (Get-TwText 'settings.wingetEnable') }
+    $wingetOpt.Add_Click({
+        param($sender,$e)
+        $script:TwSettings.wingetEnabled = [bool]$sender.IsChecked
+        if (-not $SelfTest) {
+            try { Save-TwSettings } catch {
+                $script:TwSettings.wingetEnabled = -not $sender.IsChecked
+                $sender.IsChecked = $script:TwSettings.wingetEnabled
+                [void](Show-TwMessage $_.Exception.Message); return
+            }
+        }
+    })
+    Add-TwContent (New-TwRow @($wingetOpt))
+    Add-TwContent (New-TwTextBlock (Get-TwText 'settings.wingetHint') 12.5 'Muted')
     if (-not (Get-TwReleaseRepo)) { Add-TwContent (New-TwTextBlock (Get-TwText 'settings.placeholder') 12.5 'Warning') }
     if ($script:Release -and $script:TwSettings.checkUpdates) {
         $open = New-TwButton ((Get-TwText 'settings.open') -f $script:Release.Version) 'BtnAccent'

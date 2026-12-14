@@ -173,3 +173,130 @@ function Get-TwRestoreOperations([string]$Name) {
         $op
     }
 }
+
+function Format-TwPsLiteral([string]$Text) {
+    return "'" + $Text.Replace("'", "''") + "'"
+}
+
+function New-TwEmergencyUndoScript {
+    param(
+        [string]$SnapshotDir = '',
+        [object[]]$Catalog = $script:TwCatalog
+    )
+    if (-not $SnapshotDir) {
+        $latest = Get-TwBackupHistory | Where-Object { -not $_.Legacy } | Select-Object -First 1
+        if (-not $latest) { throw (Get-TwText 'backup.undoEmpty') }
+        $SnapshotDir = $latest.Directory
+    }
+    $info = Read-TwSnapshotFile $SnapshotDir 'snapshot.json'
+    if ($info.Schema -ne 1) { throw (Get-TwText 'history.invalid') }
+    if (-not $Catalog -or -not $Catalog.Count) { throw (Get-TwText 'history.invalid') }
+    $guardIssues = @(Test-TwCatalog $Catalog)
+    if ($guardIssues.Count) { throw ($guardIssues -join '; ') }
+
+    $allowedReg = @{}
+    $allowedSvc = @{}
+    foreach ($t in $Catalog) {
+        if ($t.EnableOnly) { continue }
+        foreach ($r in Get-TwSnapshotSpecs $t) {
+            if (-not $r -or -not $r.P -or -not $r.N) { continue }
+            if (Test-TwProtectedValue $r.P $r.N) { continue }
+            $allowedReg["$($t.Id)|$($r.P)|$($r.N)"] = $r
+        }
+        foreach ($s in @($t.Svc)) {
+            if (-not $s -or -not $s.N) { continue }
+            if ($script:TwGuardServices -contains $s.N) { continue }
+            if ($s.N -cnotmatch '\A[A-Za-z0-9._-]+\z') { continue }
+            $allowedSvc[$s.N] = $true
+        }
+    }
+
+    $lines = [Collections.Generic.List[string]]::new()
+    $snapName = Split-Path -Leaf $SnapshotDir
+    $lines.Add('#requires -Version 5.1')
+    $lines.Add("# Win11 Tweaker Emergency Undo Script (Snapshot: $snapName)")
+    $lines.Add('$ErrorActionPreference = ''Continue''')
+    $lines.Add('$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)')
+    $lines.Add('if (-not $isAdmin) { Write-Host ''Run this script as Administrator.'' -ForegroundColor Red; exit 1 }')
+    $lines.Add('$answer = Read-Host ''Restore Windows settings from Win11 Tweaker snapshot? Type YES to continue''')
+    $lines.Add('if ($answer -cne ''YES'') { Write-Host ''Cancelled.'' -ForegroundColor Yellow; exit 0 }')
+    $lines.Add('')
+
+    $regCount = 0
+    if ($info.Registry) {
+        foreach ($prop in $info.Registry.PSObject.Properties) {
+            $key = $prop.Name
+            if (-not $allowedReg.ContainsKey($key)) { continue }
+            $spec = $allowedReg[$key]
+            if (Test-TwProtectedValue $spec.P $spec.N) { continue }
+            if ($spec.P -match '[\x00-\x1F]' -or $spec.N -match '[\x00-\x1F]') { continue }
+            $null = Split-TwRegPath $spec.P
+            $val = $prop.Value
+            $pLit = Format-TwPsLiteral $spec.P
+            $nLit = Format-TwPsLiteral $spec.N
+            if ($val -is [string] -and $val -ceq $script:D) {
+                $lines.Add("Remove-ItemProperty -LiteralPath $pLit -Name $nLit -ErrorAction SilentlyContinue")
+                $regCount++
+            } elseif ($spec.T -eq 'DWord' -and ($val -is [int] -or $val -is [long])) {
+                $lines.Add("Set-ItemProperty -LiteralPath $pLit -Name $nLit -Value $([int]$val) -Type DWord -ErrorAction SilentlyContinue")
+                $regCount++
+            } elseif ($spec.T -in 'String', 'ExpandString' -and $val -is [string] -and $val.Length -le 8192 -and $val -notmatch '[\x00-\x1F]') {
+                $vLit = Format-TwPsLiteral $val
+                $lines.Add("Set-ItemProperty -LiteralPath $pLit -Name $nLit -Value $vLit -Type $($spec.T) -ErrorAction SilentlyContinue")
+                $regCount++
+            }
+        }
+    }
+
+    $svcCount = 0
+    $svcPath = Join-Path $SnapshotDir 'services.json'
+    if ([IO.File]::Exists($svcPath)) {
+        $services = Read-TwSnapshotFile $SnapshotDir 'services.json'
+        foreach ($svcName in @($allowedSvc.Keys | Sort-Object)) {
+            if ($script:TwGuardServices -contains $svcName) { continue }
+            if (-not $services.PSObject.Properties[$svcName]) { continue }
+            $rawMode = $services.$svcName
+            if ($rawMode -isnot [string]) { continue }
+            $mapped = switch ($rawMode) {
+                'Disabled'    { 'Disabled' }
+                'Manual'      { 'Manual' }
+                'Automatic'   { 'Automatic' }
+                'AutoDelayed' { 'Automatic' }
+                default       { $null }
+            }
+            if (-not $mapped) { continue }
+            $lines.Add("Set-Service -Name $(Format-TwPsLiteral $svcName) -StartupType $(Format-TwPsLiteral $mapped) -ErrorAction SilentlyContinue")
+            $svcCount++
+        }
+    }
+
+    $lines.Add('')
+    $lines.Add('Write-Host ''Done. Please restart Windows to finish restoring settings.'' -ForegroundColor Green')
+    return [pscustomobject]@{
+        Content       = ($lines -join "`r`n") + "`r`n"
+        RegistryCount = $regCount
+        ServiceCount  = $svcCount
+        Snapshot      = $snapName
+    }
+}
+
+function Save-TwEmergencyUndo {
+    param(
+        [string]$Destination = '',
+        [string]$SnapshotDir = '',
+        [object[]]$Catalog = $script:TwCatalog
+    )
+    if (-not $Destination) {
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        if (-not $desktop) { throw (Get-TwText 'history.invalid') }
+        $Destination = Join-Path $desktop 'Win11Tweaker-Undo.ps1'
+    }
+    $res = New-TwEmergencyUndoScript -SnapshotDir $SnapshotDir -Catalog $Catalog
+    [IO.File]::WriteAllText($Destination, $res.Content, [Text.UTF8Encoding]::new($true))
+    return [pscustomobject]@{
+        Path          = $Destination
+        RegistryCount = $res.RegistryCount
+        ServiceCount  = $res.ServiceCount
+        Snapshot      = $res.Snapshot
+    }
+}

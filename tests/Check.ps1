@@ -907,7 +907,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
                 [void][IO.Directory]::CreateDirectory((Join-Path $fixture $dir))
             }
             foreach ($file in 'Start.bat','LICENSE','README.md','CHANGELOG.md','tools/Build-Release.ps1',
-                'config/app.json','config/donate.example.json','config/ooshutup10-claude.cfg',
+                'config/app.json','config/apps.json','config/donate.example.json','config/supporters.example.json','config/ooshutup10-claude.cfg',
                 'docs/Myths.md','docs/Windows10.md','docs/screenshot.png') {
                 Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $fixture $file)
             }
@@ -949,7 +949,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
                 try {
                     $names = @($archive.Entries.FullName)
                     $expected = @('LICENSE','README.md','Start.bat','CHANGELOG.md','docs/Myths.md','docs/Windows10.md',
-                        'docs/screenshot.png','config/donate.example.json','config/app.json','config/ooshutup10-claude.cfg')
+                        'docs/screenshot.png','config/donate.example.json','config/supporters.example.json','config/app.json','config/apps.json','config/ooshutup10-claude.cfg')
                     $expected += @($runtime | ForEach-Object { 'app/' + $_.Name })
                     $expected += @($langRuntime | ForEach-Object { 'app/lang/' + $_.Name })
                     if ($include) { $expected += 'config/donate.json' }
@@ -2330,5 +2330,155 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         $script:TwSettings.language = $savedLang
         $script:TwSettings.theme = $savedTheme
         $script:TwLangStrict = $savedStrict
+    }
+}
+
+# Stage 11 checks: winget opt-in & catalog, mocked install, mixed draft, emergency undo AST, result card PNG, supporters & one-time star prompt
+& {
+    . (Join-Path $app 'Apps.ps1')
+    . (Join-Path $app 'History.ps1')
+    . (Join-Path $app 'Metrics.ps1')
+    . (Join-Path $app 'Support.ps1')
+    . (Join-Path $app 'ToolsUI.ps1')
+    $savedRoot = $script:TwRoot
+    $savedLang = $script:TwSettings.language
+    $stage11Base = Join-Path $env:TEMP ('tw-s11-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [void][IO.Directory]::CreateDirectory((Join-Path $stage11Base 'config'))
+
+        # 1. Opt-in default is false on fresh settings
+        $script:TwRoot = $stage11Base
+        Initialize-TwSettings -DeferVolumes
+        if ($script:TwSettings.wingetEnabled -isnot [bool] -or $script:TwSettings.wingetEnabled -ne $false) { throw 'wingetEnabled must default to false' }
+        $script:TwRoot = $savedRoot
+
+        # 2. Curated apps.json catalog: >= 35 exact IDs across all 7 groups, translated what in all languages, arbitrary IDs rejected
+        $appsCatalog = @(Get-TwAppCatalog)
+        if ($appsCatalog.Count -lt 35) { throw "apps.json too small: $($appsCatalog.Count)" }
+        $groupsPresent = @($appsCatalog | ForEach-Object { $_.Group } | Select-Object -Unique)
+        foreach ($g in $script:TwAppGroups) {
+            if ($g -cnotin $groupsPresent) { throw "Missing app group in apps.json: $g" }
+        }
+        foreach ($a in $appsCatalog) {
+            if (-not (Test-TwAppIdAllowed $a.Id $appsCatalog)) { throw "Allowed app rejected: $($a.Id)" }
+            if (-not $a.What) { throw "Missing description for app: $($a.Id)" }
+        }
+        foreach ($badId in '', 'NotAnApp', 'Evil.Package; calc.exe', 'Microsoft.NonExistent.Fake', '../evil') {
+            if (Test-TwAppIdAllowed $badId $appsCatalog) { throw "Arbitrary winget ID accepted: $badId" }
+        }
+
+        # 3. Mocked Invoke-TwWingetInstallBatch: 0 real winget calls, arbitrary ID throws before invoking
+        & {
+            $mockCalls = [Collections.Generic.List[string]]::new()
+            function Invoke-TwWingetInstall {
+                param([Parameter(Mandatory = $true)][string]$Id, [object[]]$Catalog = $null)
+                if (-not (Test-TwAppIdAllowed $Id $Catalog)) { throw "Rejected: $Id" }
+                $mockCalls.Add($Id)
+                return [pscustomobject]@{ Id = $Id; Success = $true; ExitCode = 0; Output = 'mocked' }
+            }
+            $pickIds = @($appsCatalog[0].Id, $appsCatalog[1].Id)
+            $batchRes = Invoke-TwWingetInstallBatch -Ids $pickIds -Catalog $appsCatalog
+            if (-not $batchRes.Success -or $batchRes.Installed -ne 2 -or $batchRes.Total -ne 2 -or $mockCalls.Count -ne 2) {
+                throw 'Mocked winget batch install failed'
+            }
+            Assert-TwRejected { $null = Invoke-TwWingetInstallBatch -Ids @('Arbitrary.NotInCatalog') -Catalog $appsCatalog } 'arbitrary winget ID'
+            if ($mockCalls.Count -ne 2) { throw 'Arbitrary ID reached mock installer' }
+        }
+
+        # 4. Missing winget Store URL is valid HTTPS
+        if (-not (Test-TwHttpsUrl $script:TwWingetStoreUrl)) { throw 'Invalid winget Store URL' }
+
+        # 5. Emergency Undo script: valid PS AST, only allowlisted commands, guarded/unknown entries stripped
+        $snapDir = Join-Path $stage11Base '2026-12-15_12-00-00-000'
+        [void][IO.Directory]::CreateDirectory($snapDir)
+        $regTweak = $script:TwCatalog | Where-Object { $_.Reg -and $_.Reg.Count -gt 0 -and -not $_.EnableOnly } | Select-Object -First 1
+        $svcTweak = $script:TwCatalog | Where-Object { $_.Svc -and $_.Svc.Count -gt 0 -and -not $_.EnableOnly } | Select-Object -First 1
+        $regKey = "$($regTweak.Id)|$($regTweak.Reg[0].P)|$($regTweak.Reg[0].N)"
+        $snapPayload = [ordered]@{
+            Schema = 1; Modes = @('safe'); Applied = @($regTweak.Id)
+            Registry = [ordered]@{
+                $regKey = $regTweak.Reg[0].Off
+                'evil.guard|HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend|Start' = 4
+                'evil.path|HKCU:\Software\EvilInject|Payload' = 'calc.exe'
+            }
+            Removed = @{}; Power = $null; AC = @{}; Custom = @()
+        }
+        Write-TwJson (Join-Path $snapDir 'snapshot.json') $snapPayload
+        $svcPayload = [ordered]@{
+            ($svcTweak.Svc[0].N) = 'Manual'
+            'wuauserv' = 'Disabled'
+            'WinDefend' = 'Disabled'
+        }
+        Write-TwJson (Join-Path $snapDir 'services.json') $svcPayload
+        $undoPath = Join-Path $stage11Base 'Win11Tweaker-Undo.ps1'
+        $savedUndo = Save-TwEmergencyUndo -Destination $undoPath -SnapshotDir $snapDir -Catalog $script:TwCatalog
+        if (-not [IO.File]::Exists($undoPath) -or $savedUndo.RegistryCount -ne 1 -or $savedUndo.ServiceCount -ne 1) {
+            throw "Emergency undo counts unexpected: reg=$($savedUndo.RegistryCount) svc=$($savedUndo.ServiceCount)"
+        }
+        $undoText = [IO.File]::ReadAllText($undoPath)
+        if ($undoText -match 'WinDefend|wuauserv|EvilInject|Invoke-Expression|DownloadString|DownloadFile|Invoke-WebRequest') {
+            throw 'Emergency undo leaked protected or forbidden token'
+        }
+        if ($undoText -notmatch 'IsInRole' -or $undoText -notmatch 'Read-Host') {
+            throw 'Emergency undo missing admin check or confirmation'
+        }
+        $undoErrors = $null
+        $undoAst = [System.Management.Automation.Language.Parser]::ParseFile($undoPath, [ref]$null, [ref]$undoErrors)
+        if ($undoErrors.Count -gt 0) { throw "Emergency undo parse error: $($undoErrors[0].Message)" }
+        $allowedCmds = @('Set-ItemProperty', 'Remove-ItemProperty', 'Set-Service', 'Write-Host', 'Read-Host')
+        foreach ($cmdAst in $undoAst.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true)) {
+            $cmdName = $cmdAst.GetCommandName()
+            if ($cmdName -cnotin $allowedCmds) { throw "Forbidden command in emergency undo: $cmdName" }
+        }
+
+        # 6. Result Card PNG 1200x630: valid PNG header, exact dimensions, zero PII
+        $mBefore = [pscustomobject]@{ CapturedUtc='2026-12-15T10:00:00.000Z'; BootMs=24000; RamBytes=[long]6GB; Processes=180; RunningServices=95; Startup=12; TempBytes=[long]850MB }
+        $mAfter  = [pscustomobject]@{ CapturedUtc='2026-12-15T10:30:00.000Z'; BootMs=16500; RamBytes=[long]4GB; Processes=142; RunningServices=82; Startup=5;  TempBytes=[long]40MB }
+        $pngPath = Join-Path $stage11Base 'result-card.png'
+        $cardInfo = Save-TwResultCardPng $mBefore $mAfter $pngPath
+        $pngBytes = [IO.File]::ReadAllBytes($pngPath)
+        if ($pngBytes.Length -lt 1000 -or $pngBytes[0] -ne 0x89 -or $pngBytes[1] -ne 0x50 -or $pngBytes[2] -ne 0x4E -or $pngBytes[3] -ne 0x47) {
+            throw 'Invalid result card PNG header'
+        }
+        $w = ([int]$pngBytes[16] -shl 24) -bor ([int]$pngBytes[17] -shl 16) -bor ([int]$pngBytes[18] -shl 8) -bor [int]$pngBytes[19]
+        $h = ([int]$pngBytes[20] -shl 24) -bor ([int]$pngBytes[21] -shl 16) -bor ([int]$pngBytes[22] -shl 8) -bor [int]$pngBytes[23]
+        if ($w -ne 1200 -or $h -ne 630) { throw "Unexpected result card dimensions: ${w}x${h}" }
+        $cardJoined = $cardInfo.Texts -join ' '
+        foreach ($pii in @($env:COMPUTERNAME, $env:USERNAME, 'C:\Users')) {
+            if ($pii -and $cardJoined.IndexOf($pii, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "PII leaked into result card: $pii"
+            }
+        }
+
+        # 7. Supporters list: absent -> empty/hidden; present -> filtered valid names only
+        $missingSup = Join-Path $stage11Base 'config\supporters.json'
+        if (@(Get-TwSupporters -Path $missingSup).Count -ne 0) { throw 'Missing supporters.json should return empty' }
+        [IO.File]::WriteAllText($missingSup, '["Alice", "  Bob  ", "alice", "", "Bad\nName"]')
+        $gotSup = @(Get-TwSupporters -Path $missingSup)
+        if ($gotSup.Count -ne 2 -or $gotSup[0] -cne 'Alice' -or $gotSup[1] -cne 'Bob') { throw "Supporters parsing failed: $($gotSup -join ',')" }
+
+        # 8. One-time GitHub Star prompt
+        $script:TwRoot = $stage11Base
+        $script:TwSettingsFile = Join-Path $stage11Base 'config\settings.json'
+        $script:TwSettings.starPromptDismissed = $false
+        $script:StarPromptPending = $false
+        if (Test-TwStarPromptDue @{ Success = $false; Applied = 1 }) { throw 'Star prompt due on failure' }
+        if (Test-TwStarPromptDue @{ Success = $true; Applied = 0 }) { throw 'Star prompt due on 0 applied' }
+        if (-not (Test-TwStarPromptDue @{ Success = $true; Applied = 1 })) { throw 'Star prompt not due on first success' }
+        $SelfTest = $false
+        Set-TwStarPromptDismissed
+        if (Test-TwStarPromptDue @{ Success = $true; Applied = 1 }) { throw 'Star prompt due after dismiss' }
+        Initialize-TwSettings -DeferVolumes
+        if (-not $script:TwSettings.starPromptDismissed -or (Test-TwStarPromptDue @{ Success = $true; Applied = 1 })) {
+            throw 'Star prompt did not persist dismissal'
+        }
+
+        'PASS Stage 11: winget opt-in & curated catalog, mocked batch install, emergency undo AST/Guard, result card 1200x630 PNG no PII, supporters, one-time star prompt'
+    } finally {
+        $script:TwRoot = $savedRoot
+        $script:TwSettings.language = $savedLang
+        $script:TwSettings.starPromptDismissed = $false
+        $script:StarPromptPending = $false
+        if (Test-Path -LiteralPath $stage11Base) { Remove-Item -LiteralPath $stage11Base -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }

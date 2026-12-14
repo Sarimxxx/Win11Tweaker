@@ -163,6 +163,9 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
         supportShownCount = 0
         supportLastUtc = ''
         retentionDays = 0
+        wingetEnabled = $false
+        starPromptDismissed = $false
+        pendingAfterMetrics = $false
     }
     # Keep the manifest with the settings even when the next launch is elevated.
     $root = $script:TwRoot
@@ -212,6 +215,9 @@ function Initialize-TwSettings([switch]$Writable, [switch]$DeferVolumes) {
             }
             if ($saved.supportLastUtc -is [string]) { $script:TwSettings.supportLastUtc = $saved.supportLastUtc }
             if ($saved.checkUpdates -is [bool]) { $script:TwSettings.checkUpdates = $saved.checkUpdates }
+            if ($saved.wingetEnabled -is [bool]) { $script:TwSettings.wingetEnabled = $saved.wingetEnabled }
+            if ($saved.starPromptDismissed -is [bool]) { $script:TwSettings.starPromptDismissed = $saved.starPromptDismissed }
+            if ($saved.pendingAfterMetrics -is [bool]) { $script:TwSettings.pendingAfterMetrics = $saved.pendingAfterMetrics }
             if (($saved.retentionDays -is [int] -or $saved.retentionDays -is [long]) -and $saved.retentionDays -ge 0 -and $saved.retentionDays -le 3650) {
                 $script:TwSettings.retentionDays = [int]$saved.retentionDays
             }
