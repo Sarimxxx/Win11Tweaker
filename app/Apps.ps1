@@ -52,32 +52,52 @@ function Test-TwWingetAvailable {
     } catch { return $false }
 }
 
+function Invoke-TwWingetProcess {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [int]$TimeoutMs = -1
+    )
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = 'winget.exe'
+    $psi.Arguments = ($Arguments -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $proc = [Diagnostics.Process]::Start($psi)
+    try {
+        # Drain both pipes at once: reading them one after another deadlocks when the other buffer fills.
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $timedOut = -not $proc.WaitForExit($TimeoutMs)
+        if ($timedOut) { try { $proc.Kill() } catch {} }
+        # Installers started by winget can inherit the pipes; never wait on them forever.
+        $outText = if ($outTask.Wait(5000)) { $outTask.Result } else { '' }
+        $errText = if ($errTask.Wait(5000)) { $errTask.Result } else { '' }
+        $code = if ($timedOut) { -1 } else { [int]$proc.ExitCode }
+        return [pscustomobject]@{ ExitCode = $code; Output = $outText; Error = $errText; TimedOut = $timedOut }
+    } finally {
+        $proc.Dispose()
+    }
+}
+
 function Get-TwWingetInstalledIds([object[]]$Catalog = $null) {
     $installed = @{}
     if (-not (Test-TwWingetAvailable)) { return $installed }
     if ($null -eq $Catalog) { $Catalog = @(Get-TwAppCatalog) }
     try {
-        $psi = [Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = 'winget.exe'
-        $psi.Arguments = 'list --source winget --disable-interactivity'
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.CreateNoWindow = $true
-        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-        $proc = [Diagnostics.Process]::Start($psi)
-        try {
-            $stdout = $proc.StandardOutput.ReadToEnd()
-            if (-not $proc.WaitForExit(15000)) { try { $proc.Kill() } catch {} }
-            if ($stdout) {
-                foreach ($item in $Catalog) {
-                    $esc = [regex]::Escape($item.Id)
-                    if ($stdout -match "(?i)(?:^|\s)$esc(?:\s|$)") {
-                        $installed[$item.Id] = $true
-                    }
+        $res = Invoke-TwWingetProcess -Arguments @('list', '--source', 'winget', '--disable-interactivity') -TimeoutMs 15000
+        $stdout = $res.Output
+        if ($stdout) {
+            foreach ($item in $Catalog) {
+                $esc = [regex]::Escape($item.Id)
+                if ($stdout -match "(?i)(?:^|\s)$esc(?:\s|$)") {
+                    $installed[$item.Id] = $true
                 }
             }
-        } finally { $proc.Dispose() }
+        }
     } catch {}
     return $installed
 }
@@ -93,30 +113,15 @@ function Invoke-TwWingetInstall {
     if (-not (Test-TwWingetAvailable)) {
         throw (Get-TwText 'sw.missingTitle')
     }
-    $args = @(
+    $wingetArgs = @(
         'install', '--id', $Id, '--exact', '--source', 'winget', '--silent',
         '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'
     )
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = 'winget.exe'
-    $psi.Arguments = ($args -join ' ')
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.CreateNoWindow = $true
-    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $proc = [Diagnostics.Process]::Start($psi)
-    try {
-        $outText = $proc.StandardOutput.ReadToEnd()
-        $errText = $proc.StandardError.ReadToEnd()
-        $proc.WaitForExit()
-        $code = [int]$proc.ExitCode
-        # 0 = installed; -1978335189 (0x8A15002B) = already installed & up to date
-        $ok = ($code -eq 0 -or $code -eq -1978335189)
-        return [pscustomobject]@{ Id = $Id; Success = $ok; ExitCode = $code; Output = ($outText + $errText).Trim() }
-    } finally {
-        $proc.Dispose()
-    }
+    $res = Invoke-TwWingetProcess -Arguments $wingetArgs
+    $code = [int]$res.ExitCode
+    # 0 = installed; -1978335189 (0x8A15002B) = already installed & up to date
+    $ok = ($code -eq 0 -or $code -eq -1978335189)
+    return [pscustomobject]@{ Id = $Id; Success = $ok; ExitCode = $code; Output = ($res.Output + $res.Error).Trim() }
 }
 
 function Invoke-TwWingetInstallBatch {

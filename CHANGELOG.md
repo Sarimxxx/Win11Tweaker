@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v3.0.1 — 2026-12-15
+
+### Fixes
+
+- **Programs (`winget`):** read stdout and stderr at the same time. A full stderr pipe could hang the installed-apps scan or an install, and the 15-second scan timeout now also applies when `winget` stops responding.
+- **Programs (`winget`):** `Invoke-TwWingetInstall` no longer overwrites PowerShell's automatic `$args` variable.
+- **Emergency undo:** `Win11Tweaker-Undo.ps1` recreates a registry key deleted after the snapshot before restoring its value. `New-Item` is limited to literal `HKCU:`/`HKLM:` paths and covered by the AST allowlist test.
+- **Results:** the Metric column is wide enough for its labels instead of breaking words such as "Processes".
+- **PC Check:** boot slowdown counts read naturally in EN, RU, ES and PT-BR (`2× this month` instead of `1 times this month`).
+
+### Documentation
+
+- README: summary of what sets the app apart, demo GIF, release and CI badges, and an English comparison table. The Russian table moved to `docs/Comparison.ru.md`.
+
 ## v3.0.0 — 2026-12-15
 
 ### Stage 12 — Laptop (v3.0.0)

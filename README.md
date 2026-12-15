@@ -5,22 +5,33 @@
 ![WPF](https://img.shields.io/badge/UI-WPF-5753A3)
 ![Languages](https://img.shields.io/badge/languages-8_(EN|RU|KK|ES|PT--BR|DE|TR|ZH--CN)-24735C)
 [![MIT](https://img.shields.io/badge/license-MIT-53606B)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/Sarimxxx/Win11Tweaker)](https://github.com/Sarimxxx/Win11Tweaker/releases/latest)
+[![PowerShell checks](https://github.com/Sarimxxx/Win11Tweaker/actions/workflows/lint.yml/badge.svg)](https://github.com/Sarimxxx/Win11Tweaker/actions/workflows/lint.yml)
+
+**A free Windows 10/11 optimizer that shows every change before it happens and can undo it.** No telemetry, no installer, no hidden downloads: a local Windows PowerShell 5.1 + WPF app you can read before you run it.
+
+- **Preview first.** Each switch shows the current and the target value. Nothing changes until you press **Apply**.
+- **Undo built in.** A restore point and a backup before every batch, dated snapshots, and a standalone emergency undo script.
+- **Anti-cheat safe.** A guard keeps Secure Boot, TPM, VBS/HVCI, Defender, UAC, Firewall and Windows Update protection untouched.
+- **PC Check.** A read-only 0–100 score: what slows your boot, drive health, anti-cheat components, and policies other "optimizers" left broken.
+- **Measured, not promised.** Before/after samples of boot time, RAM, processes, services, startup entries and Temp size.
+- **For everyone.** 8 languages, light/dark themes, a Basic level with plain-language descriptions, and a Simple PC mode for seniors and children.
+
+![Win11 Tweaker demo: setup wizard, PC Check, tweak list with preview](docs/demo.gif)
 
 Inspect Windows 10 and 11 settings, review recommendations and change individual options from a desktop window or Windows PowerShell. The app reads the current state each time you refresh. The catalog includes 127 tweaks (split into **Basic** and **Advanced** experience levels), 11 modes (including **Simple PC**), 12 cleanup categories, 12 relocation options, 12 repair and diagnostic actions, an opt-in curated **Programs** installer (`winget`), a **New laptop in 10 minutes** setup wizard, **Emergency undo** script export, live light/dark/system themes, and laptop **Battery mode** power plan switching. Availability depends on your PC.
 
 > **Use at your own risk.** Save your work and keep independent backups. Changes can restart File Explorer, affect notifications and change system policies. Disk cleanup permanently deletes files. Restore points and registry exports cannot recover deleted files or guarantee recovery of application data.
 
-[Download](#download) · [Quick start](#quick-start) · [Modes](#modes) · [CLI](#command-line) · [Rollback](#rollback) · [Русский](#русский) · [Қазақша](#қазақша)
-
-![Win11 Tweaker main window: Modes page with the recommended Gaming mode](docs/screenshot.png)
+[Download](#download) · [Comparison](#why-win11-tweaker) · [Quick start](#quick-start) · [Modes](#modes) · [CLI](#command-line) · [Rollback](#rollback) · [Русский](#русский) · [Қазақша](#қазақша)
 
 ## Download
 
-[![Download Win11 Tweaker v3.0.0](https://img.shields.io/badge/Download-Win11Tweaker--v3.0.0.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip)
+[![Download Win11 Tweaker v3.0.1](https://img.shields.io/badge/Download-Win11Tweaker--v3.0.1.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip)
 
 [All releases and SHA256](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Do not use the green **Code → Download ZIP** button: that is the source code for developers.
 
-1. Click **Download** above and save `Win11Tweaker-v3.0.0.zip`.
+1. Click **Download** above and save `Win11Tweaker-v3.0.1.zip`.
 2. Right-click the ZIP → **Extract All…** → choose a folder, for example `C:\Win11Tweaker`. Do not run the app from inside the ZIP.
 3. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
 4. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
@@ -31,31 +42,31 @@ If Windows asks whether to run the file, click **Run** (or **More info → Run a
 
 Check what will change, keep a local record, and see which settings change again after an update. A typical session starts with a Results snapshot, a mode preview and a protected batch. After restarting where required, take another snapshot and compare the two under the same workload.
 
-### Почему Win11 Tweaker
+Compared with each project's documentation as of **2026-12-14**. **?** means those sources did not confirm it, not that the feature is missing or worse. Language lists are examples. Versions and features change. [Русская версия таблицы](docs/Comparison.ru.md).
 
-Сравнение по документации на **14.12.2026**. Ссылки под таблицей ведут на страницы проектов. Знак **?** означает, что в этих источниках нет достаточного подтверждения. Это не оценка качества или отсутствия функции. Для языков приведены примеры. Версии и набор функций могут меняться.
-
-| Возможность | Win11 Tweaker | WinUtil | Sophia Script | Win11Debloat | O&O ShutUp10++ | Optimizer |
+| Capability | Win11 Tweaker | WinUtil | Sophia Script | Win11Debloat | O&O ShutUp10++ | Optimizer |
 |---|---|---|---|---|---|---|
-| GUI | WPF | Окно с вкладками | Отдельный Wrapper | Да | Да | Да |
-| Режимы | 11, включая Simple PC и Custom | Minimal, Standard, Advanced | Пресеты Wrapper | Default, импорт настроек | Рекомендуемые настройки | Шаблоны автоматизации |
-| Windows 10 и 11 | Обе, фильтр по сборке | В актуальном руководстве только 11 | Отдельные выпуски | Обе | Обе | Обе |
-| Anti-cheat Guard каталога | Проверяет параметры, службы и задачи | ? | ? | ? | ? | ? |
-| Предпросмотр | Текущее и целевое значение, CLI `-WhatIf` | Просмотр твиков | Выбор функций в Wrapper | Review Changes | Описания и рекомендации | ? |
-| Замер до и после | Шесть системных метрик | ? | ? | ? | ? | ? |
-| Drift-check | При запуске, CLI, опциональная задача | ? | ? | ? | Мониторинг в Premium | ? |
-| Полный откат | Revert all с исключениями, снимки | Undo для большинства твиков | Возврат к стандартным настройкам | Отмена настроек, приложения отдельно | Сброс отдельных настроек | ? |
-| Запуск без дополнительных загрузок | Локальный ZIP | В Quick Start загрузка скрипта | Архив, отдельные функции загружают файлы | Есть запуск из ZIP | Portable | Есть EXE и загрузка приложений |
-| Языки UI | 8: EN, RU, KK, ES, PT-BR, DE, TR, ZH-CN | ? | Wrapper EN, DE, RU | EN, RU, DE и другие | EN, RU, FR и другие | 24 по README |
+| GUI | WPF | Tabbed window | Separate Wrapper | Yes | Yes | Yes |
+| Modes | 11, including Simple PC and Custom | Minimal, Standard, Advanced | Wrapper presets | Default, settings import | Recommended settings | Automation templates |
+| Windows 10 and 11 | Both, filtered by build | Current guide lists 11 only | Separate editions | Both | Both | Both |
+| Anti-cheat guard for its catalog | Checks registry values, services and tasks | ? | ? | ? | ? | ? |
+| Preview | Current and target value, CLI `-WhatIf` | Tweak view | Function picker in Wrapper | Review Changes | Descriptions and recommendations | ? |
+| Before/after measurement | Six system metrics | ? | ? | ? | ? | ? |
+| Drift check | At startup, CLI, optional task | ? | ? | ? | Monitoring in Premium | ? |
+| Rollback | Revert all with exclusions, snapshots, emergency undo script | Undo for most tweaks | Restore default settings | Undo settings, apps separately | Reset individual settings | ? |
+| Runs without extra downloads | Local ZIP | Quick Start downloads the script | Archive, some functions download files | ZIP run available | Portable | EXE, can download apps |
+| UI languages | 8: EN, RU, KK, ES, PT-BR, DE, TR, ZH-CN | ? | Wrapper EN, DE, RU | EN, RU, DE and more | EN, RU, FR and more | 24 per README |
 
-Для отката указан документированный охват. Восстановление всех файлов и исходных значений не подразумевается. Строка о загрузках описывает способы поставки и запуска. Сетевой трафик сторонних программ не измерялся.
+Rollback lists the documented scope. It does not imply recovery of every file or original value. The downloads row describes how each tool is delivered and started. Third-party network traffic was not measured.
 
-- **Win11 Tweaker** — [Guard и откат](app/Core.ps1), [предпросмотр](app/Changes.ps1), [замеры](app/Metrics.ps1), [режимы](app/Presets.ps1), [drift-check](app/Options.ps1).
-- **WinUtil** — [обзор и Undo](https://winutil.christitus.com/), [требования](https://github.com/ChrisTitusTech/winutil/blob/main/docs/src/content/docs/guides/getting-started.mdx), [запуск](https://github.com/ChrisTitusTech/winutil).
-- **Sophia Script** — [модули Windows 10 и 11](https://github.com/farag2/Sophia-Script-for-Windows), [Wrapper](https://github.com/farag2/Sophia-Script-for-Windows/blob/main/Wrapper/README.md).
-- **Win11Debloat** — [установка и отмена](https://github.com/Raphire/Win11Debloat), [Default](https://github.com/Raphire/Win11Debloat/wiki/Default-Settings), [Review Changes](https://github.com/Raphire/Win11Debloat/wiki/Importing-%26-Exporting-Configuration), [переводы](https://github.com/Raphire/Win11Debloat/releases).
-- **O&O ShutUp10++** — [страница производителя под названием O&O ShutUp10](https://www.oo-software.com/en/shutup10), [история версий](https://www.oo-software.com/en/shutup10/changelog).
-- **Optimizer** — [интерфейс, совместимость, языки и шаблоны](https://github.com/hellzerg/optimizer).
+- **Win11 Tweaker** — [guard and rollback](app/Core.ps1), [preview](app/Changes.ps1), [metrics](app/Metrics.ps1), [modes](app/Presets.ps1), [drift check](app/Options.ps1).
+- **WinUtil** — [overview and Undo](https://winutil.christitus.com/), [requirements](https://github.com/ChrisTitusTech/winutil/blob/main/docs/src/content/docs/guides/getting-started.mdx), [launch](https://github.com/ChrisTitusTech/winutil).
+- **Sophia Script** — [Windows 10 and 11 modules](https://github.com/farag2/Sophia-Script-for-Windows), [Wrapper](https://github.com/farag2/Sophia-Script-for-Windows/blob/main/Wrapper/README.md).
+- **Win11Debloat** — [install and undo](https://github.com/Raphire/Win11Debloat), [Default](https://github.com/Raphire/Win11Debloat/wiki/Default-Settings), [Review Changes](https://github.com/Raphire/Win11Debloat/wiki/Importing-%26-Exporting-Configuration), [translations](https://github.com/Raphire/Win11Debloat/releases).
+- **O&O ShutUp10++** — [vendor page, titled O&O ShutUp10](https://www.oo-software.com/en/shutup10), [version history](https://www.oo-software.com/en/shutup10/changelog).
+- **Optimizer** — [interface, compatibility, languages and templates](https://github.com/hellzerg/optimizer).
+
+![Win11 Tweaker main window: Modes page with the recommended Gaming mode](docs/screenshot.png)
 
 ## Requirements
 
@@ -66,7 +77,7 @@ Check what will change, keep a local record, and see which settings change again
 
 ## Quick start
 
-1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v3.0.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
+1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v3.0.1.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
 2. Open Windows PowerShell in that folder. Run the two read-only checks below.
 3. Open `Start.bat` and review the Windows UAC prompt. To browse without elevation, run `& .\app\Tweaker.ps1` from a normal Windows PowerShell window.
 4. Select a language and mode in the wizard. Read the preview before confirming. Review each separate cleanup or repair prompt carefully. Use **Refresh** to reread the system state.
@@ -219,12 +230,14 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Как скачать и запустить**
 
-1. [Скачайте Win11Tweaker-v3.0.0.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
+1. [Скачайте Win11Tweaker-v3.0.1.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
 2. Правый клик по ZIP → **Извлечь все…** → выберите папку, например `C:\Win11Tweaker`. Не запускайте программу прямо из архива.
 3. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
 4. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
 
 Если Windows спросит, запускать ли файл, нажмите **Выполнить** (или **Подробнее → Выполнить в любом случае**).
+
+[Сравнение с WinUtil, Sophia Script, Win11Debloat и другими](docs/Comparison.ru.md).
 
 **Для опытных.** Распакуйте ZIP, сравните SHA256 с файлом релиза и откройте Windows PowerShell 5.1 в папке программы. Выполните `.\app\Tweaker.ps1 -SelfTest` и `.\app\Tweaker.ps1 -Status -Language ru`. Для просмотра без повышения прав запустите `.\app\Tweaker.ps1` в обычной консоли. Для изменений откройте `Start.bat`.
 
@@ -234,7 +247,7 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Қалай жүктеп, іске қосу керек**
 
-1. [Win11Tweaker-v3.0.0.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
+1. [Win11Tweaker-v3.0.1.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
 2. ZIP файлын оң жақпен басыңыз → **Барлығын шығару…** → қалтаны таңдаңыз, мысалы `C:\Win11Tweaker`. Бағдарламаны архивтің ішінен іске қоспаңыз.
 3. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
 4. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.

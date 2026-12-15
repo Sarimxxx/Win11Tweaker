@@ -90,7 +90,7 @@ function New-TwTable([object[]]$Rows, $Headers) {
         $col.Binding = [Windows.Data.Binding]::new($name)
         $weight = if ($name -eq 'Path') { 3.5 } elseif ($name -eq 'Type') { 0.8 } else { 1.25 }
         $col.Width = [Windows.Controls.DataGridLength]::new($weight, 'Star')
-        $col.MinWidth = 75; $col.ElementStyle = $cell
+        $col.MinWidth = if ($name -eq 'Metric') { 170 } else { 75 }; $col.ElementStyle = $cell
         $table.Columns.Add($col)
     }
     $table.ItemsSource = $Rows

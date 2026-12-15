@@ -1327,7 +1327,7 @@
     'health.boot.okWithTime' = 'Last boot: {0:N1} s. No startup slowdowns recorded in the last 30 days.'
     'health.boot.slowWithTime' = 'Last boot: {0:N1} s. Found items slowing down startup over the last 30 days ({1}).'
     'health.boot.slowNoTime' = 'Found items slowing down startup over the last 30 days ({0}).'
-    'health.boot.item' = '{0} — slows down boot by {1:N1} s on average ({2} times this month)'
+    'health.boot.item' = '{0} — slows down boot by {1:N1} s on average ({2}× this month)'
     'health.boot.whyStartup' = 'This app starts with Windows and delays your desktop. You can disable it at startup.'
     'health.boot.whyApp' = 'This app delayed Windows startup. Review Startup items or the app settings.'
     'health.boot.whyProtected' = 'System or security component — Win11 Tweaker does not disable it.'

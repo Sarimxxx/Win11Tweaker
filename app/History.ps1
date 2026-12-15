@@ -234,14 +234,18 @@ function New-TwEmergencyUndoScript {
             $val = $prop.Value
             $pLit = Format-TwPsLiteral $spec.P
             $nLit = Format-TwPsLiteral $spec.N
+            # Set-ItemProperty cannot create a key that was deleted after the snapshot.
+            $ensureKey = "if (-not (Test-Path -LiteralPath $pLit)) { `$null = New-Item -Path $pLit -Force -ErrorAction SilentlyContinue }"
             if ($val -is [string] -and $val -ceq $script:D) {
                 $lines.Add("Remove-ItemProperty -LiteralPath $pLit -Name $nLit -ErrorAction SilentlyContinue")
                 $regCount++
             } elseif ($spec.T -eq 'DWord' -and ($val -is [int] -or $val -is [long])) {
+                $lines.Add($ensureKey)
                 $lines.Add("Set-ItemProperty -LiteralPath $pLit -Name $nLit -Value $([int]$val) -Type DWord -ErrorAction SilentlyContinue")
                 $regCount++
             } elseif ($spec.T -in 'String', 'ExpandString' -and $val -is [string] -and $val.Length -le 8192 -and $val -notmatch '[\x00-\x1F]') {
                 $vLit = Format-TwPsLiteral $val
+                $lines.Add($ensureKey)
                 $lines.Add("Set-ItemProperty -LiteralPath $pLit -Name $nLit -Value $vLit -Type $($spec.T) -ErrorAction SilentlyContinue")
                 $regCount++
             }

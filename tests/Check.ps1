@@ -2391,7 +2391,7 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         # 5. Emergency Undo script: valid PS AST, only allowlisted commands, guarded/unknown entries stripped
         $snapDir = Join-Path $stage11Base '2026-12-15_12-00-00-000'
         [void][IO.Directory]::CreateDirectory($snapDir)
-        $regTweak = $script:TwCatalog | Where-Object { $_.Reg -and $_.Reg.Count -gt 0 -and -not $_.EnableOnly } | Select-Object -First 1
+        $regTweak = $script:TwCatalog | Where-Object { $_.Reg -and $_.Reg.Count -gt 0 -and -not $_.EnableOnly -and $_.Reg[0].T -eq 'DWord' -and $_.Reg[0].Off -is [int] } | Select-Object -First 1
         $svcTweak = $script:TwCatalog | Where-Object { $_.Svc -and $_.Svc.Count -gt 0 -and -not $_.EnableOnly } | Select-Object -First 1
         $regKey = "$($regTweak.Id)|$($regTweak.Reg[0].P)|$($regTweak.Reg[0].N)"
         $snapPayload = [ordered]@{
@@ -2425,11 +2425,21 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
         $undoErrors = $null
         $undoAst = [System.Management.Automation.Language.Parser]::ParseFile($undoPath, [ref]$null, [ref]$undoErrors)
         if ($undoErrors.Count -gt 0) { throw "Emergency undo parse error: $($undoErrors[0].Message)" }
-        $allowedCmds = @('Set-ItemProperty', 'Remove-ItemProperty', 'Set-Service', 'Write-Host', 'Read-Host')
+        $allowedCmds = @('Set-ItemProperty', 'Remove-ItemProperty', 'Set-Service', 'Write-Host', 'Read-Host', 'Test-Path', 'New-Item')
         foreach ($cmdAst in $undoAst.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true)) {
             $cmdName = $cmdAst.GetCommandName()
             if ($cmdName -cnotin $allowedCmds) { throw "Forbidden command in emergency undo: $cmdName" }
+            if ($cmdName -ceq 'New-Item') {
+                # Only registry keys, only as a constant literal path, never files, links or -Value.
+                $keyArg = $cmdAst.CommandElements[2]
+                if ($cmdAst.CommandElements[1].Extent.Text -cne '-Path' -or
+                    $keyArg -isnot [Management.Automation.Language.StringConstantExpressionAst] -or
+                    $keyArg.Value -notmatch '\AHK(CU|LM):\\' -or $cmdAst.Extent.Text -match '-(ItemType|Value|Target)\b') {
+                    throw "Emergency undo New-Item outside registry: $($cmdAst.Extent.Text)"
+                }
+            }
         }
+        if ($undoText -notmatch 'New-Item -Path') { throw 'Emergency undo does not recreate missing registry keys' }
 
         # 6. Result Card PNG 1200x630: valid PNG header, exact dimensions, zero PII
         $mBefore = [pscustomobject]@{ CapturedUtc='2026-12-15T10:00:00.000Z'; BootMs=24000; RamBytes=[long]6GB; Processes=180; RunningServices=95; Startup=12; TempBytes=[long]850MB }
@@ -2483,14 +2493,14 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     }
 }
 
-# Stage 12 checks: battery mode task scheduler mock, foreign protection, hidden on PC, powercfg mock, GPU driver check, v3.0.0
+# Stage 12 checks: battery mode task scheduler mock, foreign protection, hidden on PC, powercfg mock, GPU driver check, v3.0.1
 & {
     . (Join-Path $app 'Options.ps1')
     . (Join-Path $app 'Health.ps1')
     . (Join-Path $app 'Support.ps1')
     . (Join-Path $app 'ToolsUI.ps1')
     . (Join-Path $app 'Version.ps1')
-    if ($script:TwVersion -cne '3.0.0') { throw "Expected version 3.0.0, got $script:TwVersion" }
+    if ($script:TwVersion -cne '3.0.1') { throw "Expected version 3.0.1, got $script:TwVersion" }
 
     # 1. Locale-agnostic powercfg /list parser (EN + RU)
     $rawSchemes = @"
@@ -2657,5 +2667,5 @@ GUID схемы питания: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Высо�
     )
     if ($gpuUnknown.Findings.Count -ne 0 -or $gpuUnknown.EarnedPoints -ne 10) { throw 'Unknown GPU driver date must have 0 penalty' }
 
-    'PASS Stage 12: battery mode mock scheduler/foreign protection/desktop hidden/powercfg dispatch, GPU driver check (>12m, fresh, unknown=0 penalty, HTTPS links), v3.0.0'
+    'PASS Stage 12: battery mode mock scheduler/foreign protection/desktop hidden/powercfg dispatch, GPU driver check (>12m, fresh, unknown=0 penalty, HTTPS links), v3.0.1'
 }

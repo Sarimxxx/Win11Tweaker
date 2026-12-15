@@ -1327,7 +1327,7 @@
     'health.boot.okWithTime' = 'Último boot: {0:N1} s. Nenhum atraso registrado nos últimos 30 dias.'
     'health.boot.slowWithTime' = 'Último boot: {0:N1} s. Itens que atrasaram o boot nos últimos 30 dias ({1}).'
     'health.boot.slowNoTime' = 'Itens que atrasaram o boot nos últimos 30 dias ({0}).'
-    'health.boot.item' = '{0} — atrasa o boot em {1:N1} s em média ({2} vezes este mês)'
+    'health.boot.item' = '{0} — atrasa o boot em {1:N1} s em média ({2}× este mês)'
     'health.boot.whyStartup' = 'Este app abre com o Windows e atrasa a área de trabalho. Você pode tirá-lo do início.'
     'health.boot.whyApp' = 'Este app atrasou a inicialização do Windows. Revise a Inicialização ou o app.'
     'health.boot.whyProtected' = 'Componente do sistema ou segurança — o Win11 Tweaker não o desativa.'
