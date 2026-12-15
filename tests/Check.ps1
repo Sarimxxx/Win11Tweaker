@@ -2493,14 +2493,14 @@ if ($beforeHash -and $beforeHash -ne (Get-FileHash -LiteralPath $settingsPath -A
     }
 }
 
-# Stage 12 checks: battery mode task scheduler mock, foreign protection, hidden on PC, powercfg mock, GPU driver check, v3.0.1
+# Stage 12 checks: battery mode task scheduler mock, foreign protection, hidden on PC, powercfg mock, GPU driver check, v3.0.2
 & {
     . (Join-Path $app 'Options.ps1')
     . (Join-Path $app 'Health.ps1')
     . (Join-Path $app 'Support.ps1')
     . (Join-Path $app 'ToolsUI.ps1')
     . (Join-Path $app 'Version.ps1')
-    if ($script:TwVersion -cne '3.0.1') { throw "Expected version 3.0.1, got $script:TwVersion" }
+    if ($script:TwVersion -cne '3.0.2') { throw "Expected version 3.0.2, got $script:TwVersion" }
 
     # 1. Locale-agnostic powercfg /list parser (EN + RU)
     $rawSchemes = @"
@@ -2667,5 +2667,5 @@ GUID схемы питания: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (Высо�
     )
     if ($gpuUnknown.Findings.Count -ne 0 -or $gpuUnknown.EarnedPoints -ne 10) { throw 'Unknown GPU driver date must have 0 penalty' }
 
-    'PASS Stage 12: battery mode mock scheduler/foreign protection/desktop hidden/powercfg dispatch, GPU driver check (>12m, fresh, unknown=0 penalty, HTTPS links), v3.0.1'
+    'PASS Stage 12: battery mode mock scheduler/foreign protection/desktop hidden/powercfg dispatch, GPU driver check (>12m, fresh, unknown=0 penalty, HTTPS links), v3.0.2'
 }

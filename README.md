@@ -12,7 +12,7 @@
 
 - **Preview first.** Each switch shows the current and the target value. Nothing changes until you press **Apply**.
 - **Undo built in.** A restore point and a backup before every batch, dated snapshots, and a standalone emergency undo script.
-- **Anti-cheat safe.** A guard keeps Secure Boot, TPM, VBS/HVCI, Defender, UAC, Firewall and Windows Update protection untouched.
+- **Anti-cheat safe.** A guard never weakens Secure Boot, TPM, VBS/HVCI, Defender, UAC, Firewall or Windows Update protection.
 - **PC Check.** A read-only 0–100 score: what slows your boot, drive health, anti-cheat components, and policies other "optimizers" left broken.
 - **Measured, not promised.** Before/after samples of boot time, RAM, processes, services, startup entries and Temp size.
 - **For everyone.** 8 languages, light/dark themes, a Basic level with plain-language descriptions, and a Simple PC mode for seniors and children.
@@ -27,16 +27,17 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 ## Download
 
-[![Download Win11 Tweaker v3.0.1](https://img.shields.io/badge/Download-Win11Tweaker--v3.0.1.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip)
+[![Download Win11 Tweaker v3.0.2](https://img.shields.io/badge/Download-Win11Tweaker--v3.0.2.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.2/Win11Tweaker-v3.0.2.zip)
 
 [All releases and SHA256](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Do not use the green **Code → Download ZIP** button: that is the source code for developers.
 
-1. Click **Download** above and save `Win11Tweaker-v3.0.1.zip`.
-2. Right-click the ZIP → **Extract All…** → choose a folder, for example `C:\Win11Tweaker`. Do not run the app from inside the ZIP.
-3. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
-4. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
+1. Click **Download** above and save `Win11Tweaker-v3.0.2.zip`.
+2. Right-click the ZIP → **Properties** → tick **Unblock** at the bottom → **OK**. Then Windows will not warn about an unknown publisher.
+3. Right-click the ZIP → **Extract All…** → choose a folder, for example `C:\Win11Tweaker`. Do not run the app from inside the ZIP.
+4. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
+5. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
 
-If Windows asks whether to run the file, click **Run** (or **More info → Run anyway**). Without administrator rights the app opens in read-only mode.
+Skipped step 2? Windows shows **Open File – Security Warning: Unknown publisher**, because the app is not code-signed. Click **Run**: `Start.bat` then removes the "downloaded from the internet" mark from its own scripts, so the warning appears only once. If SmartScreen appears instead, click **More info → Run anyway**. Without administrator rights the app opens in read-only mode.
 
 ## Why Win11 Tweaker
 
@@ -77,7 +78,7 @@ Rollback lists the documented scope. It does not imply recovery of every file or
 
 ## Quick start
 
-1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v3.0.1.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
+1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v3.0.2.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
 2. Open Windows PowerShell in that folder. Run the two read-only checks below.
 3. Open `Start.bat` and review the Windows UAC prompt. To browse without elevation, run `& .\app\Tweaker.ps1` from a normal Windows PowerShell window.
 4. Select a language and mode in the wizard. Read the preview before confirming. Review each separate cleanup or repair prompt carefully. Use **Refresh** to reread the system state.
@@ -87,7 +88,7 @@ Rollback lists the documented scope. It does not imply recovery of every file or
 & .\app\Tweaker.ps1 -Status
 ```
 
-If Windows marked the files as downloaded, inspect them first. Unblock only the scripts you trust. Respect managed-device policies.
+If Windows marked the files as downloaded, inspect them first. `Start.bat` removes that mark only from its own `.bat`, `.ps1` and `.xaml` files when you run it. Respect managed-device policies.
 
 ## Modes
 
@@ -230,12 +231,13 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Как скачать и запустить**
 
-1. [Скачайте Win11Tweaker-v3.0.1.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
-2. Правый клик по ZIP → **Извлечь все…** → выберите папку, например `C:\Win11Tweaker`. Не запускайте программу прямо из архива.
-3. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
-4. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
+1. [Скачайте Win11Tweaker-v3.0.2.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.2/Win11Tweaker-v3.0.2.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
+2. Правый клик по ZIP → **Свойства** → внизу поставьте галочку **Разблокировать** → **OK**. Тогда Windows не будет предупреждать о неизвестном издателе.
+3. Правый клик по ZIP → **Извлечь все…** → выберите папку, например `C:\Win11Tweaker`. Не запускайте программу прямо из архива.
+4. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
+5. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
 
-Если Windows спросит, запускать ли файл, нажмите **Выполнить** (или **Подробнее → Выполнить в любом случае**).
+Пропустили шаг 2? Windows покажет окно «Предупреждение системы безопасности: Неизвестный издатель», потому что у программы нет цифровой подписи. Нажмите **Запустить**: `Start.bat` снимет со своих скриптов отметку «скачано из интернета», и окно больше не появится. Если вместо него появится SmartScreen, нажмите **Подробнее → Выполнить в любом случае**.
 
 [Сравнение с WinUtil, Sophia Script, Win11Debloat и другими](docs/Comparison.ru.md).
 
@@ -247,12 +249,13 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Қалай жүктеп, іске қосу керек**
 
-1. [Win11Tweaker-v3.0.1.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.1/Win11Tweaker-v3.0.1.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
-2. ZIP файлын оң жақпен басыңыз → **Барлығын шығару…** → қалтаны таңдаңыз, мысалы `C:\Win11Tweaker`. Бағдарламаны архивтің ішінен іске қоспаңыз.
-3. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
-4. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.
+1. [Win11Tweaker-v3.0.2.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.2/Win11Tweaker-v3.0.2.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
+2. ZIP файлын оң жақпен басыңыз → **Сипаттар** (Properties) → төменде **Unblock** белгісін қойыңыз → **OK**. Сонда Windows белгісіз баспагер туралы ескертпейді.
+3. ZIP файлын оң жақпен басыңыз → **Барлығын шығару…** → қалтаны таңдаңыз, мысалы `C:\Win11Tweaker`. Бағдарламаны архивтің ішінен іске қоспаңыз.
+4. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
+5. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.
 
-Windows файлды іске қосу керек пе деп сұраса, **Іске қосу** (немесе **Қосымша мәліметтер → Бәрібір іске қосу**) батырмасын басыңыз.
+2-қадамды өткізіп жібердіңіз бе? Бағдарламада цифрлық қолтаңба жоқ болғандықтан, Windows «Unknown publisher» (белгісіз баспагер) ескертуін көрсетеді. **Іске қосу** (Run) батырмасын басыңыз: `Start.bat` өз скрипттерінен «интернеттен жүктелген» белгісін алып тастайды, сондықтан ескерту бір рет қана шығады. Оның орнына SmartScreen шықса, **Қосымша мәліметтер → Бәрібір іске қосу** батырмасын басыңыз.
 
 **Тәжірибелі пайдаланушыларға.** ZIP файлының SHA256 мәнін тексеріп, архивті ашыңыз. Бағдарлама қалтасынан Windows PowerShell 5.1 іске қосып, `.\app\Tweaker.ps1 -SelfTest` және `.\app\Tweaker.ps1 -Status -Language kk` пәрмендерін орындаңыз. Өзгерістер енгізу үшін `Start.bat` файлын ашыңыз.
 

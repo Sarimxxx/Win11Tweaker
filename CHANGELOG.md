@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v3.0.2 — 2026-12-15
+
+### Fixes
+
+- **Start.bat:** after you choose **Run** once, it removes the "downloaded from the internet" mark (Mark of the Web) from its own `.bat`, `.ps1` and `.xaml` files, so Windows no longer shows the **Unknown publisher** warning on every start. README and docs files keep the mark.
+- **README:** new step to unblock the ZIP before extracting (EN, RU, KK), an explanation of the warning, and "never weakens" wording for the anti-cheat guard.
+
 ## v3.0.1 — 2026-12-15
 
 ### Fixes
