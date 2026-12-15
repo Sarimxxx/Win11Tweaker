@@ -37,7 +37,7 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 4. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
 5. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
 
-Skipped step 2? Windows shows **Open File – Security Warning: Unknown publisher**, because the app is not code-signed. Click **Run**: `Start.bat` then removes the "downloaded from the internet" mark from its own scripts, so the warning appears only once. If SmartScreen appears instead, click **More info → Run anyway**. Without administrator rights the app opens in read-only mode.
+Skipped step 2? Windows shows **Open File – Security Warning: Unknown publisher**, because the app is not code-signed. Click **Run**: `Start.bat` then removes the "downloaded from the internet" mark from itself (only that file), so the warning appears only once. If SmartScreen appears instead, click **More info → Run anyway**. Without administrator rights the app opens in read-only mode.
 
 ## Why Win11 Tweaker
 
@@ -88,7 +88,7 @@ Rollback lists the documented scope. It does not imply recovery of every file or
 & .\app\Tweaker.ps1 -Status
 ```
 
-If Windows marked the files as downloaded, inspect them first. `Start.bat` removes that mark only from its own `.bat`, `.ps1` and `.xaml` files when you run it. Respect managed-device policies.
+If Windows marked the files as downloaded, inspect them first. When you run `Start.bat`, it removes that mark from itself only. The scripts keep it and run with `-ExecutionPolicy Bypass`. Respect managed-device policies.
 
 ## Modes
 
@@ -237,7 +237,7 @@ The default package contains only `config/donate.example.json`. The support butt
 4. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
 5. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
 
-Пропустили шаг 2? Windows покажет окно «Предупреждение системы безопасности: Неизвестный издатель», потому что у программы нет цифровой подписи. Нажмите **Запустить**: `Start.bat` снимет со своих скриптов отметку «скачано из интернета», и окно больше не появится. Если вместо него появится SmartScreen, нажмите **Подробнее → Выполнить в любом случае**.
+Пропустили шаг 2? Windows покажет окно «Предупреждение системы безопасности: Неизвестный издатель», потому что у программы нет цифровой подписи. Нажмите **Запустить**: `Start.bat` снимет отметку «скачано из интернета» только с себя, и окно больше не появится. Если вместо него появится SmartScreen, нажмите **Подробнее → Выполнить в любом случае**.
 
 [Сравнение с WinUtil, Sophia Script, Win11Debloat и другими](docs/Comparison.ru.md).
 
@@ -255,7 +255,7 @@ The default package contains only `config/donate.example.json`. The support butt
 4. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
 5. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.
 
-2-қадамды өткізіп жібердіңіз бе? Бағдарламада цифрлық қолтаңба жоқ болғандықтан, Windows «Unknown publisher» (белгісіз баспагер) ескертуін көрсетеді. **Іске қосу** (Run) батырмасын басыңыз: `Start.bat` өз скрипттерінен «интернеттен жүктелген» белгісін алып тастайды, сондықтан ескерту бір рет қана шығады. Оның орнына SmartScreen шықса, **Қосымша мәліметтер → Бәрібір іске қосу** батырмасын басыңыз.
+2-қадамды өткізіп жібердіңіз бе? Бағдарламада цифрлық қолтаңба жоқ болғандықтан, Windows «Unknown publisher» (белгісіз баспагер) ескертуін көрсетеді. **Іске қосу** (Run) батырмасын басыңыз: `Start.bat` «интернеттен жүктелген» белгісін тек өзінен алып тастайды, сондықтан ескерту бір рет қана шығады. Оның орнына SmartScreen шықса, **Қосымша мәліметтер → Бәрібір іске қосу** батырмасын басыңыз.
 
 **Тәжірибелі пайдаланушыларға.** ZIP файлының SHA256 мәнін тексеріп, архивті ашыңыз. Бағдарлама қалтасынан Windows PowerShell 5.1 іске қосып, `.\app\Tweaker.ps1 -SelfTest` және `.\app\Tweaker.ps1 -Status -Language kk` пәрмендерін орындаңыз. Өзгерістер енгізу үшін `Start.bat` файлын ашыңыз.
 
