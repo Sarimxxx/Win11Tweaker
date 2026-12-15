@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v3.0.0 — 2026-12-15
+
 ### Stage 12 — Laptop (v3.0.0)
 
 - Add opt-in **Battery mode** in Settings (shown only on laptops where `DeviceType = Laptop`): choose Windows power plans for battery and AC from `powercfg /list` and switch them automatically via a non-elevated per-user Task Scheduler event trigger (`Microsoft-Windows-Kernel-Power`, Event ID 105) running only `powercfg /setactive <guid>`, with foreign-task protection and missing-event fallback.

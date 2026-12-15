@@ -16,11 +16,11 @@ Inspect Windows 10 and 11 settings, review recommendations and change individual
 
 ## Download
 
-[![Download Win11 Tweaker v2.3.0](https://img.shields.io/badge/Download-Win11Tweaker--v2.3.0.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.3.0/Win11Tweaker-v2.3.0.zip)
+[![Download Win11 Tweaker v3.0.0](https://img.shields.io/badge/Download-Win11Tweaker--v3.0.0.zip-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip)
 
 [All releases and SHA256](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Do not use the green **Code → Download ZIP** button: that is the source code for developers.
 
-1. Click **Download** above and save `Win11Tweaker-v2.3.0.zip`.
+1. Click **Download** above and save `Win11Tweaker-v3.0.0.zip`.
 2. Right-click the ZIP → **Extract All…** → choose a folder, for example `C:\Win11Tweaker`. Do not run the app from inside the ZIP.
 3. Open the extracted folder and double-click **`Start.bat`**. Answer **Yes** in the Windows administrator prompt.
 4. In the wizard choose a language and a mode, then **✓ Apply mode**. Read the list of changes and press **Confirm changes**. A restore point and a backup are created first. **Revert all** undoes the changes.
@@ -66,7 +66,7 @@ Check what will change, keep a local record, and see which settings change again
 
 ## Quick start
 
-1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v2.3.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
+1. Compare `Get-FileHash -Algorithm SHA256 .\Win11Tweaker-v3.0.0.zip` with `SHA256SUMS.txt` from the same release. Extract the ZIP to a local folder. Keep `Start.bat`, `app` and `config` together. Review the scripts before running them.
 2. Open Windows PowerShell in that folder. Run the two read-only checks below.
 3. Open `Start.bat` and review the Windows UAC prompt. To browse without elevation, run `& .\app\Tweaker.ps1` from a normal Windows PowerShell window.
 4. Select a language and mode in the wizard. Read the preview before confirming. Review each separate cleanup or repair prompt carefully. Use **Refresh** to reread the system state.
@@ -219,7 +219,7 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Как скачать и запустить**
 
-1. [Скачайте Win11Tweaker-v2.3.0.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.3.0/Win11Tweaker-v2.3.0.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
+1. [Скачайте Win11Tweaker-v3.0.0.zip](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip). Все версии — на странице [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest). Зелёная кнопка **Code → Download ZIP** — это исходный код для разработчиков, она не нужна.
 2. Правый клик по ZIP → **Извлечь все…** → выберите папку, например `C:\Win11Tweaker`. Не запускайте программу прямо из архива.
 3. Откройте папку и дважды щёлкните **`Start.bat`** → **Да** в запросе администратора.
 4. В мастере выберите язык и режим → **✓ Применить режим** → проверьте список изменений → **Подтвердить изменения**. Перед этим создаются точка восстановления и резервная копия. Кнопка **Откатить всё** возвращает изменения.
@@ -234,7 +234,7 @@ The default package contains only `config/donate.example.json`. The support butt
 
 **Қалай жүктеп, іске қосу керек**
 
-1. [Win11Tweaker-v2.3.0.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v2.3.0/Win11Tweaker-v2.3.0.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
+1. [Win11Tweaker-v3.0.0.zip жүктеп алыңыз](https://github.com/Sarimxxx/Win11Tweaker/releases/download/v3.0.0/Win11Tweaker-v3.0.0.zip). Барлық нұсқалар — [Releases](https://github.com/Sarimxxx/Win11Tweaker/releases/latest) бетінде. Жасыл **Code → Download ZIP** батырмасы — әзірлеушілерге арналған бастапқы код, ол қажет емес.
 2. ZIP файлын оң жақпен басыңыз → **Барлығын шығару…** → қалтаны таңдаңыз, мысалы `C:\Win11Tweaker`. Бағдарламаны архивтің ішінен іске қоспаңыз.
 3. Қалтаны ашып, **`Start.bat`** файлын екі рет басыңыз → әкімші сұрауында **Иә**.
 4. Шеберде тіл мен режимді таңдаңыз → **✓ Режимді қолдану** → өзгерістер тізімін тексеріңіз → **Өзгерістерді растау**. Алдымен қалпына келтіру нүктесі мен сақтық көшірме жасалады. **Бәрін қайтару** батырмасы өзгерістерді қайтарады.
